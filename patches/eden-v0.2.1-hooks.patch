@@ -1,0 +1,397 @@
+﻿diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
+index 67427f9..c1778da 100644
+--- a/src/video_core/renderer_base.h
++++ b/src/video_core/renderer_base.h
+@@ -6,6 +6,7 @@
+ #include <atomic>
+ #include <functional>
+ #include <memory>
++#include <mutex>
+ 
+ #include "common/common_funcs.h"
+ #include "common/common_types.h"
+@@ -26,6 +27,17 @@ struct RendererSettings {
+     void* screenshot_bits{};
+     std::function<void(bool)> screenshot_complete_callback;
+     Layout::FramebufferLayout screenshot_framebuffer_layout;
++
++    // Autotest background rendering & frame stream hooks
++    std::atomic<bool> allow_hidden_render{false};
++    std::atomic<bool> stream_active{false};
++    u32 stream_width{1280};
++    u32 stream_height{720};
++    std::mutex autotest_callback_mutex;
++    std::function<void(u64 frame_index, u64 timestamp_us)> on_frame_callback;
++    std::function<void(const u8* bgra_data, u32 width, u32 height, u64 frame_index,
++                       u64 timestamp_us)>
++        stream_frame_callback;
+ };
+ 
+ class RendererBase {
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 2deec13..138a3d1 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ #include <memory>
+ #include <mutex>
+@@ -186,11 +187,32 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
+ 
+     RenderAppletCaptureLayer(framebuffers);
+ 
++    const u64 frame_idx = ++autotest_frame_counter;
++    const u64 ts_us = static_cast<u64>(
++        std::chrono::duration_cast<std::chrono::microseconds>(
++            std::chrono::steady_clock::now().time_since_epoch())
++            .count());
++
++    RenderScreenshot(framebuffers);
++    if (renderer_settings.stream_active.load(std::memory_order_relaxed)) {
++        RenderAutotestStream(framebuffers, frame_idx, ts_us);
++    }
++    {
++        std::scoped_lock lock{renderer_settings.autotest_callback_mutex};
++        if (renderer_settings.on_frame_callback) {
++            renderer_settings.on_frame_callback(frame_idx, ts_us);
++        }
++    }
++
+     if (!render_window.IsShown()) {
++        if (renderer_settings.allow_hidden_render.load(std::memory_order_relaxed)) {
++            scheduler.Flush();
++            gpu.RendererFrameEndNotify();
++            rasterizer.TickFrame();
++        }
+         return;
+     }
+ 
+-    RenderScreenshot(framebuffers);
+     Frame* frame = present_manager.GetRenderFrame();
+ 
+     scheduler.RequestOutsideRenderPassOperationContext();
+@@ -268,6 +290,49 @@ void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig>
+     renderer_settings.screenshot_requested = false;
+ }
+ 
++void RendererVulkan::RenderAutotestStream(std::span<const Tegra::FramebufferConfig> framebuffers,
++                                          u64 frame_idx, u64 ts_us) {
++    const u32 width = renderer_settings.stream_width;
++    const u32 height = renderer_settings.stream_height;
++    constexpr VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
++    const VkDeviceSize buffer_size = static_cast<VkDeviceSize>(width) * height * 4;
++    const Layout::FramebufferLayout layout{
++        .width = width,
++        .height = height,
++        .screen = {0, 0, width, height},
++        .is_srgb = false,
++    };
++
++    if (!autotest_stream_frame.image || autotest_stream_width != width ||
++        autotest_stream_height != height) {
++        autotest_stream_frame.image =
++            CreateWrappedImage(memory_allocator, VkExtent2D{width, height}, format);
++        autotest_stream_frame.image_view =
++            CreateWrappedImageView(device, autotest_stream_frame.image, format);
++        autotest_stream_frame.framebuffer =
++            blit_capture.CreateFramebuffer(layout, *autotest_stream_frame.image_view, format);
++        autotest_stream_buffer =
++            CreateWrappedBuffer(memory_allocator, buffer_size, MemoryUsage::Download);
++        autotest_stream_width = width;
++        autotest_stream_height = height;
++    }
++
++    blit_capture.DrawToFrame(rasterizer, &autotest_stream_frame, framebuffers, layout, 1, format);
++    scheduler.RequestOutsideRenderPassOperationContext();
++    scheduler.Record([&](vk::CommandBuffer cmdbuf) {
++        DownloadColorImage(cmdbuf, *autotest_stream_frame.image, *autotest_stream_buffer,
++                           VkExtent3D{width, height, 1});
++    });
++    scheduler.Finish();
++    autotest_stream_buffer.Invalidate();
++
++    std::scoped_lock lock{renderer_settings.autotest_callback_mutex};
++    if (renderer_settings.stream_frame_callback) {
++        renderer_settings.stream_frame_callback(autotest_stream_buffer.Mapped().data(), width,
++                                                height, frame_idx, ts_us);
++    }
++}
++
+ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
+     using namespace VideoCore::Capture;
+ 
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.h b/src/video_core/renderer_vulkan/renderer_vulkan.h
+index 4fb88b2..b51b3d2 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.h
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.h
+@@ -70,6 +70,8 @@ private:
+                               const Layout::FramebufferLayout& layout, VkFormat format,
+                               VkDeviceSize buffer_size);
+     void RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers);
++    void RenderAutotestStream(std::span<const Tegra::FramebufferConfig> framebuffers, u64 frame_idx,
++                              u64 ts_us);
+     void RenderAppletCaptureLayer(std::span<const Tegra::FramebufferConfig> framebuffers);
+ 
+     Tegra::MaxwellDeviceMemoryManager& device_memory;
+@@ -98,6 +100,11 @@ private:
+     std::optional<TurboMode> turbo_mode;
+ 
+     Frame applet_frame;
++    Frame autotest_stream_frame;
++    vk::Buffer autotest_stream_buffer;
++    u32 autotest_stream_width{0};
++    u32 autotest_stream_height{0};
++    u64 autotest_frame_counter{0};
+ };
+ 
+ } // namespace Vulkan
+diff --git a/src/yuzu_cmd/CMakeLists.txt b/src/yuzu_cmd/CMakeLists.txt
+index 35df53f..134685f 100644
+--- a/src/yuzu_cmd/CMakeLists.txt
++++ b/src/yuzu_cmd/CMakeLists.txt
+@@ -25,6 +25,8 @@ else()
+ endif()
+ 
+ add_executable(yuzu-cmd
++    autotest/autotest_server.cpp
++    autotest/autotest_server.h
+     emu_window/emu_window_sdl2.cpp
+     emu_window/emu_window_sdl2.h
+     emu_window/emu_window_sdl2_null.cpp
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2.cpp b/src/yuzu_cmd/emu_window/emu_window_sdl2.cpp
+index c007342..35f91f6 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl2.cpp
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl2.cpp
+@@ -104,11 +104,25 @@ void EmuWindow_SDL2::OnKeyEvent(int key, u8 state) {
+ }
+ 
+ bool EmuWindow_SDL2::IsOpen() const {
+-    return is_open;
++    return is_open.load();
+ }
+ 
+ bool EmuWindow_SDL2::IsShown() const {
+-    return is_shown;
++    return is_shown.load();
++}
++
++void EmuWindow_SDL2::RequestClose() {
++    is_open.store(false);
++    SDL_Event ev{};
++    ev.type = SDL_QUIT;
++    SDL_PushEvent(&ev);
++}
++
++void EmuWindow_SDL2::RequestSetVisible(bool visible) {
++    pending_visibility.store(visible ? 1 : 0);
++    SDL_Event ev{};
++    ev.type = SDL_USEREVENT;
++    SDL_PushEvent(&ev);
+ }
+ 
+ void EmuWindow_SDL2::OnResize() {
+@@ -158,19 +172,20 @@ void EmuWindow_SDL2::Fullscreen() {
+ 
+ void EmuWindow_SDL2::WaitEvent() {
+     // Called on main thread
+-    SDL_Event event;
++    const int vis_req = pending_visibility.exchange(-1);
++    if (vis_req == 1 && render_window) {
++        SDL_ShowWindow(render_window);
++        is_shown.store(true);
++        OnResize();
++    } else if (vis_req == 0 && render_window) {
++        is_shown.store(false);
++        SDL_HideWindow(render_window);
++    }
+ 
+-    if (!SDL_WaitEvent(&event)) {
+-        const char* error = SDL_GetError();
+-        if (!error || strcmp(error, "") == 0) {
+-            // https://github.com/libsdl-org/SDL/issues/5780
+-            // Sometimes SDL will return without actually having hit an error condition;
+-            // just ignore it in this case.
+-            return;
+-        }
++    SDL_Event event;
+ 
+-        LOG_CRITICAL(Frontend, "SDL_WaitEvent failed: {}", error);
+-        exit(1);
++    if (!SDL_WaitEventTimeout(&event, 50)) {
++        return;
+     }
+ 
+     switch (event.type) {
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2.h b/src/yuzu_cmd/emu_window/emu_window_sdl2.h
+index 8aec1ef..e4d646d 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl2.h
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl2.h
+@@ -5,6 +5,7 @@
+ 
+ #pragma once
+ 
++#include <atomic>
+ #include <tuple>
+ #include <utility>
+ 
+@@ -36,6 +37,10 @@ public:
+     /// Wait for the next event on the main thread.
+     void WaitEvent();
+ 
++    /// Thread-safe requests from background RPC server
++    void RequestClose();
++    void RequestSetVisible(bool visible);
++
+     // Sets the window icon from yuzu.bmp
+     void SetWindowIcon();
+ 
+@@ -80,10 +85,13 @@ protected:
+     void OnMinimalClientAreaChangeRequest(std::pair<u32, u32> minimal_size) override;
+ 
+     /// Is the window still open?
+-    bool is_open = true;
++    std::atomic<bool> is_open{true};
+ 
+     /// Is the window being shown?
+-    bool is_shown = true;
++    std::atomic<bool> is_shown{true};
++
++    /// Pending visibility toggle from background thread (-1 = none, 0 = hide, 1 = show)
++    std::atomic<int> pending_visibility{-1};
+ 
+     /// Internal SDL2 render window
+     SDL_Window* render_window{};
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
+index c54e5b4..537006d 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
+@@ -19,16 +19,21 @@
+ #include <SDL_syswm.h>
+ 
+ EmuWindow_SDL2_VK::EmuWindow_SDL2_VK(InputCommon::InputSubsystem* input_subsystem_,
+-                                     Core::System& system_, bool fullscreen)
++                                     Core::System& system_, bool fullscreen, bool hidden)
+     : EmuWindow_SDL2{input_subsystem_, system_} {
+     const std::string window_title = fmt::format("Eden {} | {}-{} (Vulkan)",
+                                                  Common::g_build_name,
+                                                  Common::g_scm_branch,
+                                                  Common::g_scm_desc);
++    u32 window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
++    if (hidden) {
++        window_flags |= SDL_WINDOW_HIDDEN;
++        is_shown.store(false);
++    }
+     render_window =
+         SDL_CreateWindow(window_title.c_str(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                          Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height,
+-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
++                         window_flags);
+ 
+     SDL_SysWMinfo wm;
+     SDL_VERSION(&wm.version);
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
+index 9467d16..32dbee0 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
+@@ -19,7 +19,7 @@ class InputSubsystem;
+ class EmuWindow_SDL2_VK final : public EmuWindow_SDL2 {
+ public:
+     explicit EmuWindow_SDL2_VK(InputCommon::InputSubsystem* input_subsystem_, Core::System& system,
+-                               bool fullscreen);
++                               bool fullscreen, bool hidden = false);
+     ~EmuWindow_SDL2_VK() override;
+ 
+     std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
+diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
+index 54cc832..f262e8d 100644
+--- a/src/yuzu_cmd/yuzu.cpp
++++ b/src/yuzu_cmd/yuzu.cpp
+@@ -30,6 +30,7 @@
+ #include "network/network.h"
+ #include "sdl_config.h"
+ #include "video_core/renderer_base.h"
++#include "yuzu_cmd/autotest/autotest_server.h"
+ #include "yuzu_cmd/emu_window/emu_window_sdl2.h"
+ #ifdef HAS_OPENGL
+ #include "yuzu_cmd/emu_window/emu_window_sdl2_gl.h"
+@@ -206,12 +207,17 @@ int main(int argc, char** argv) {
+     std::optional<u16> override_gdb_port{};
+     bool use_multiplayer = false;
+     bool fullscreen = false;
++    bool hidden_window = false;
++    std::optional<u16> autotest_port{};
+     std::string nickname{};
+     std::string password{};
+     std::string address{};
+     std::string input_profile{};
+     u16 port = Network::DefaultRoomPort;
+ 
++    constexpr int OptAutotestPort = 1001;
++    constexpr int OptHidden = 1002;
++
+     static struct option long_options[] = {
+         // clang-format off
+         {"debug", no_argument, 0, 'd'},
+@@ -224,13 +230,23 @@ int main(int argc, char** argv) {
+         {"user", required_argument, 0, 'u'},
+         {"version", no_argument, 0, 'v'},
+         {"input-profile", no_argument, 0, 'i'},
++        {"autotest-port", required_argument, 0, OptAutotestPort},
++        {"hidden", no_argument, 0, OptHidden},
+         {0, 0, 0, 0},
+         // clang-format on
+     };
+ 
+     while (optind < argc) {
+-        int arg = getopt_long(argc, argv, "g:fhvcip::c:u:d:", long_options, &option_index);
++        int arg = getopt_long(argc, argv, "g:fhvip::c:u:d:", long_options, &option_index);
+         if (arg != -1) {
++            if (arg == OptAutotestPort) {
++                autotest_port = static_cast<u16>(atoi(optarg));
++                continue;
++            }
++            if (arg == OptHidden) {
++                hidden_window = true;
++                continue;
++            }
+             switch (char(arg)) {
+             case 'd':
+                 override_gdb_port = uint16_t(atoi(optarg));
+@@ -359,7 +375,8 @@ int main(int argc, char** argv) {
+         break;
+ #endif
+     case Settings::RendererBackend::Vulkan:
+-        emu_window = std::make_unique<EmuWindow_SDL2_VK>(&input_subsystem, system, fullscreen);
++        emu_window = std::make_unique<EmuWindow_SDL2_VK>(&input_subsystem, system, fullscreen,
++                                                         hidden_window);
+         break;
+     case Settings::RendererBackend::Null:
+         emu_window = std::make_unique<EmuWindow_SDL2_Null>(&input_subsystem, system, fullscreen);
+@@ -438,6 +455,13 @@ int main(int argc, char** argv) {
+             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
+     }
+ 
++    std::unique_ptr<Autotest::AutotestServer> autotest_server;
++    if (autotest_port.has_value() && *autotest_port > 0) {
++        autotest_server = std::make_unique<Autotest::AutotestServer>(
++            system, input_subsystem, *emu_window, *autotest_port);
++        autotest_server->Start();
++    }
++
+     system.RegisterExitCallback([&] {
+         // Just exit right away.
+         exit(0);
+@@ -451,6 +475,9 @@ int main(int argc, char** argv) {
+     }
+     system.DetachDebugger();
+     void(system.Pause());
++    if (autotest_server) {
++        autotest_server->Stop();
++    }
+     system.ShutdownMainProcess();
+     detached_tasks.WaitForAllTasks();
+     return 0;

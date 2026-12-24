@@ -1,0 +1,9 @@
+# Build artifacts, upstream Eden clone, and portable tools (fetched by build.ps1)
+eden-src/
+build/
+tools/
+cpm-cache/
+*.ini
+__pycache__/
+*.pyc
+.venv/

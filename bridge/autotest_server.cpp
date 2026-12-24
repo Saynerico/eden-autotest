@@ -5,19 +5,18 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <cstring>
-#include <unordered_map>
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include "autotest_input.h"
+#include "autotest_recorder.h"
+#include "autotest_types.h"
 #include "common/httplib.h"
 #include "common/logging.h"
 #include "common/stb.h"
 #include "core/core.h"
 #include "core/frontend/framebuffer_layout.h"
-#include "input_common/drivers/virtual_gamepad.h"
 #include "input_common/main.h"
 #include "video_core/renderer_base.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl2.h"
@@ -25,64 +24,6 @@
 namespace Autotest {
 
 namespace {
-
-using json = nlohmann::json;
-using VirtualButton = InputCommon::VirtualGamepad::VirtualButton;
-using VirtualStick = InputCommon::VirtualGamepad::VirtualStick;
-
-constexpr u32 DefaultCaptureWidth = 1280;
-constexpr u32 DefaultCaptureHeight = 720;
-constexpr std::size_t MaxFrameHistory = 2048;
-
-u64 NowMicros() {
-    using namespace std::chrono;
-    return static_cast<u64>(
-        duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
-}
-
-std::optional<VirtualButton> ParseButtonName(std::string name) {
-    std::transform(name.begin(), name.end(), name.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-
-    static const std::unordered_map<std::string, VirtualButton> kMap = {
-        {"A", VirtualButton::ButtonA},
-        {"B", VirtualButton::ButtonB},
-        {"X", VirtualButton::ButtonX},
-        {"Y", VirtualButton::ButtonY},
-        {"LSTICK", VirtualButton::StickL},
-        {"L3", VirtualButton::StickL},
-        {"STICK_L", VirtualButton::StickL},
-        {"RSTICK", VirtualButton::StickR},
-        {"R3", VirtualButton::StickR},
-        {"STICK_R", VirtualButton::StickR},
-        {"L", VirtualButton::TriggerL},
-        {"R", VirtualButton::TriggerR},
-        {"ZL", VirtualButton::TriggerZL},
-        {"ZR", VirtualButton::TriggerZR},
-        {"PLUS", VirtualButton::ButtonPlus},
-        {"START", VirtualButton::ButtonPlus},
-        {"MINUS", VirtualButton::ButtonMinus},
-        {"SELECT", VirtualButton::ButtonMinus},
-        {"DLEFT", VirtualButton::ButtonLeft},
-        {"LEFT", VirtualButton::ButtonLeft},
-        {"DUP", VirtualButton::ButtonUp},
-        {"UP", VirtualButton::ButtonUp},
-        {"DRIGHT", VirtualButton::ButtonRight},
-        {"RIGHT", VirtualButton::ButtonRight},
-        {"DDOWN", VirtualButton::ButtonDown},
-        {"DOWN", VirtualButton::ButtonDown},
-        {"SL", VirtualButton::ButtonSL},
-        {"SR", VirtualButton::ButtonSR},
-        {"HOME", VirtualButton::ButtonHome},
-        {"CAPTURE", VirtualButton::ButtonCapture},
-        {"SCREENSHOT", VirtualButton::ButtonCapture},
-    };
-
-    if (const auto it = kMap.find(name); it != kMap.end()) {
-        return it->second;
-    }
-    return std::nullopt;
-}
 
 void PngWriteCallback(void* context, void* data, int size) {
     auto* out = static_cast<std::string*>(context);
@@ -105,11 +46,6 @@ std::string EncodeBgraToPng(const std::vector<u8>& bgra, u32 width, u32 height) 
     return png;
 }
 
-void SendJson(httplib::Response& res, const json& body, int status = 200) {
-    res.status = status;
-    res.set_content(body.dump(), "application/json");
-}
-
 } // namespace
 
 struct AutotestServer::Impl {
@@ -122,19 +58,23 @@ struct AutotestServer::Impl {
     std::thread server_thread;
     std::atomic<bool> running{false};
 
-    // Frame telemetry
+    // Frame telemetry ring
     std::atomic<u64> frame_count{0};
     std::mutex frame_mutex;
     std::condition_variable frame_cv;
     std::deque<u64> frame_timestamps_us;
 
-    // Screenshot serialization & last-frame cache (so /screenshot works while paused)
+    // Screenshot serialization & last-frame cache (for paused reads)
     std::mutex screenshot_mutex;
     std::vector<u8> cached_bgra;
     u32 cached_width{0};
     u32 cached_height{0};
     u64 cached_frame_index{0};
     u64 cached_timestamp_us{0};
+
+    // Native Vulkan -> ffmpeg video recorder
+    std::mutex record_mutex;
+    VideoRecorder recorder;
 
     Impl(Core::System& system_, InputCommon::InputSubsystem& input_subsystem_,
          EmuWindow_SDL2& emu_window_, u16 port_)
@@ -243,7 +183,8 @@ struct AutotestServer::Impl {
                 const u64 t_first = frame_timestamps_us[frame_timestamps_us.size() - n];
                 const u64 t_last = frame_timestamps_us.back();
                 if (t_last > t_first) {
-                    recent_fps = static_cast<double>(n - 1) * 1e6 / static_cast<double>(t_last - t_first);
+                    recent_fps =
+                        static_cast<double>(n - 1) * 1e6 / static_cast<double>(t_last - t_first);
                 }
             }
         }
@@ -261,174 +202,24 @@ struct AutotestServer::Impl {
 
     json BuildStatusJson(std::size_t max_frames) {
         json j = BuildHealthJson();
-        std::vector<double> deltas_ms;
+        std::vector<u64> recent;
         {
             std::scoped_lock lock{frame_mutex};
             if (frame_timestamps_us.size() >= 2) {
-                const std::size_t available = frame_timestamps_us.size() - 1;
-                const std::size_t count = std::min(available, max_frames);
+                const std::size_t count =
+                    std::min<std::size_t>(frame_timestamps_us.size() - 1, max_frames);
                 const std::size_t start = frame_timestamps_us.size() - 1 - count;
-                deltas_ms.reserve(count);
-                for (std::size_t i = start; i + 1 < frame_timestamps_us.size(); ++i) {
-                    const double dt =
-                        static_cast<double>(frame_timestamps_us[i + 1] - frame_timestamps_us[i]) /
-                        1000.0;
-                    deltas_ms.push_back(dt);
-                }
+                recent.assign(frame_timestamps_us.begin() + static_cast<std::ptrdiff_t>(start),
+                              frame_timestamps_us.end());
             }
         }
-
+        std::vector<double> deltas_ms;
+        const json stats = ComputeFrametimeStats(recent, &deltas_ms);
         j["frametimes_ms"] = deltas_ms;
-        if (!deltas_ms.empty()) {
-            std::vector<double> sorted = deltas_ms;
-            std::sort(sorted.begin(), sorted.end());
-            double sum = 0.0;
-            for (double v : sorted) {
-                sum += v;
-            }
-            const double avg_ms = sum / static_cast<double>(sorted.size());
-            const auto pct = [&](double p) {
-                const std::size_t idx = std::min(
-                    sorted.size() - 1,
-                    static_cast<std::size_t>(std::floor(p * static_cast<double>(sorted.size() - 1))));
-                return sorted[idx];
-            };
-            j["stats"] = json{
-                {"samples", sorted.size()},
-                {"avg_ms", avg_ms},
-                {"avg_fps", avg_ms > 0.0 ? 1000.0 / avg_ms : 0.0},
-                {"min_ms", sorted.front()},
-                {"median_ms", pct(0.50)},
-                {"p95_ms", pct(0.95)},
-                {"p99_ms", pct(0.99)},
-                {"max_ms", sorted.back()},
-            };
+        if (!stats.empty()) {
+            j["stats"] = stats;
         }
         return j;
-    }
-
-    bool ApplySingleInputAction(const json& action, std::string& error_out) {
-        auto* pad = input_subsystem.GetVirtualGamepad();
-        if (!pad) {
-            error_out = "VirtualGamepad not initialized";
-            return false;
-        }
-
-        const std::size_t player = action.value("player", static_cast<std::size_t>(0));
-        if (player >= 8) {
-            error_out = "player must be in 0..7";
-            return false;
-        }
-
-        if (action.value("reset", false)) {
-            pad->ResetControllers();
-        }
-
-        std::vector<VirtualButton> auto_release_buttons;
-        bool auto_release_left_stick = false;
-        bool auto_release_right_stick = false;
-
-        const int hold_ms = action.value("hold_ms", 0);
-
-        // High-level tap: ["A", "B"]
-        if (action.contains("tap") && action["tap"].is_array()) {
-            const int tap_hold = action.contains("hold_ms") ? std::max(1, hold_ms) : 80;
-            std::vector<VirtualButton> tapped;
-            for (const auto& item : action["tap"]) {
-                if (!item.is_string()) {
-                    continue;
-                }
-                const auto btn = ParseButtonName(item.get<std::string>());
-                if (!btn.has_value()) {
-                    error_out = fmt::format("Unknown button '{}'", item.get<std::string>());
-                    return false;
-                }
-                pad->SetButtonState(player, *btn, true);
-                tapped.push_back(*btn);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(tap_hold));
-            for (const auto btn : tapped) {
-                pad->SetButtonState(player, btn, false);
-            }
-        }
-
-        // Explicit button states: {"A": true, "ZL": false}
-        if (action.contains("buttons") && action["buttons"].is_object()) {
-            for (const auto& [name, val] : action["buttons"].items()) {
-                const auto btn = ParseButtonName(name);
-                if (!btn.has_value()) {
-                    error_out = fmt::format("Unknown button '{}'", name);
-                    return false;
-                }
-                const bool pressed = val.get<bool>();
-                pad->SetButtonState(player, *btn, pressed);
-                if (hold_ms > 0 && pressed) {
-                    auto_release_buttons.push_back(*btn);
-                }
-            }
-        }
-
-        // Analog sticks: [x, y] in [-1.0, 1.0]
-        if (action.contains("left_stick") && action["left_stick"].is_array() &&
-            action["left_stick"].size() == 2) {
-            const float x = std::clamp(action["left_stick"][0].get<float>(), -1.0f, 1.0f);
-            const float y = std::clamp(action["left_stick"][1].get<float>(), -1.0f, 1.0f);
-            pad->SetStickPosition(player, VirtualStick::Left, x, y);
-            if (hold_ms > 0) {
-                auto_release_left_stick = true;
-            }
-        }
-
-        if (action.contains("right_stick") && action["right_stick"].is_array() &&
-            action["right_stick"].size() == 2) {
-            const float x = std::clamp(action["right_stick"][0].get<float>(), -1.0f, 1.0f);
-            const float y = std::clamp(action["right_stick"][1].get<float>(), -1.0f, 1.0f);
-            pad->SetStickPosition(player, VirtualStick::Right, x, y);
-            if (hold_ms > 0) {
-                auto_release_right_stick = true;
-            }
-        }
-
-        // Optional motion (gyro + accel)
-        if (action.contains("motion") && action["motion"].is_object()) {
-            const auto& m = action["motion"];
-            const u64 delta_us = m.value("delta_us", static_cast<u64>(16667));
-            float gx = 0.0f, gy = 0.0f, gz = 0.0f;
-            float ax = 0.0f, ay = 0.0f, az = -1.0f;
-            if (m.contains("gyro") && m["gyro"].is_array() && m["gyro"].size() == 3) {
-                gx = m["gyro"][0].get<float>();
-                gy = m["gyro"][1].get<float>();
-                gz = m["gyro"][2].get<float>();
-            }
-            if (m.contains("accel") && m["accel"].is_array() && m["accel"].size() == 3) {
-                ax = m["accel"][0].get<float>();
-                ay = m["accel"][1].get<float>();
-                az = m["accel"][2].get<float>();
-            }
-            pad->SetMotionState(player, delta_us, gx, gy, gz, ax, ay, az);
-        }
-
-        // Hold & auto-release for buttons/sticks if hold_ms > 0 (and not already handled by tap)
-        if (hold_ms > 0 && (!auto_release_buttons.empty() || auto_release_left_stick ||
-                            auto_release_right_stick)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
-            for (const auto btn : auto_release_buttons) {
-                pad->SetButtonState(player, btn, false);
-            }
-            if (auto_release_left_stick) {
-                pad->SetStickPosition(player, VirtualStick::Left, 0.0f, 0.0f);
-            }
-            if (auto_release_right_stick) {
-                pad->SetStickPosition(player, VirtualStick::Right, 0.0f, 0.0f);
-            }
-        }
-
-        const int wait_ms = action.value("wait_ms", 0);
-        if (wait_ms > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
-        }
-
-        return true;
     }
 
     void RegisterRoutes() {
@@ -454,8 +245,8 @@ struct AutotestServer::Impl {
             std::string format = "png";
             if (req.has_param("width")) {
                 try {
-                    width = std::clamp<u32>(static_cast<u32>(std::stoul(req.get_param_value("width"))),
-                                            64, 3840);
+                    width = std::clamp<u32>(
+                        static_cast<u32>(std::stoul(req.get_param_value("width"))), 64, 3840);
                 } catch (...) {
                 }
             }
@@ -474,8 +265,11 @@ struct AutotestServer::Impl {
             u64 fidx = 0;
             u64 ts = 0;
             if (!CaptureLiveFrame(bgra, width, height, fidx, ts, 3000)) {
-                SendJson(res, json{{"ok", false}, {"error", "No frame available (timeout or paused before first capture)"}},
-                         503);
+                SendJson(
+                    res,
+                    json{{"ok", false},
+                         {"error", "No frame available (timeout or paused before first capture)"}},
+                    503);
                 return;
             }
 
@@ -489,9 +283,8 @@ struct AutotestServer::Impl {
                 res.set_content(reinterpret_cast<const char*>(bgra.data()), bgra.size(),
                                 "application/octet-stream");
             } else {
-                std::string png = EncodeBgraToPng(bgra, width, height);
                 res.status = 200;
-                res.set_content(std::move(png), "image/png");
+                res.set_content(EncodeBgraToPng(bgra, width, height), "image/png");
             }
         });
 
@@ -500,24 +293,15 @@ struct AutotestServer::Impl {
             try {
                 body = json::parse(req.body);
             } catch (const std::exception& e) {
-                SendJson(res, json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                SendJson(res,
+                         json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
                          400);
                 return;
             }
-
             std::string err;
-            if (body.contains("sequence") && body["sequence"].is_array()) {
-                for (const auto& step : body["sequence"]) {
-                    if (!ApplySingleInputAction(step, err)) {
-                        SendJson(res, json{{"ok", false}, {"error", err}}, 400);
-                        return;
-                    }
-                }
-            } else {
-                if (!ApplySingleInputAction(body, err)) {
-                    SendJson(res, json{{"ok", false}, {"error", err}}, 400);
-                    return;
-                }
+            if (!ApplyInputRequest(input_subsystem, body, err)) {
+                SendJson(res, json{{"ok", false}, {"error", err}}, 400);
+                return;
             }
             SendJson(res, json{{"ok", true}, {"frame_count", frame_count.load()}});
         });
@@ -542,26 +326,32 @@ struct AutotestServer::Impl {
                     frames = std::clamp<u64>(body.value("frames", static_cast<u64>(1)), 1, 600);
                     timeout_ms = std::clamp<int>(body.value("timeout_ms", 5000), 100, 30000);
                 } catch (const std::exception& e) {
-                    SendJson(res, json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
-                             400);
+                    SendJson(
+                        res,
+                        json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                        400);
                     return;
                 }
             }
 
             const u64 start_frame = frame_count.load(std::memory_order_acquire);
             const u64 target_frame = start_frame + frames;
-
             system.Run();
 
-            bool reached = false;
-            {
+            bool reached = true;
+            if (frames > 1) {
                 std::unique_lock lk{frame_mutex};
                 reached = frame_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] {
-                    return frame_count.load(std::memory_order_acquire) >= target_frame;
+                    return frame_count.load(std::memory_order_acquire) >= target_frame - 1;
                 });
             }
-
-            RefreshCacheBeforePause();
+            if (reached) {
+                std::vector<u8> tmp;
+                u64 fidx = 0;
+                u64 ts = 0;
+                reached = CaptureLiveFrame(tmp, DefaultCaptureWidth, DefaultCaptureHeight, fidx, ts,
+                                           timeout_ms);
+            }
             system.Pause();
 
             const u64 end_frame = frame_count.load(std::memory_order_acquire);
@@ -572,6 +362,67 @@ struct AutotestServer::Impl {
                               {"stepped", end_frame >= start_frame ? end_frame - start_frame : 0},
                               {"paused", system.IsPaused()},
                           });
+        });
+
+        server.Post("/record/start", [this](const httplib::Request& req, httplib::Response& res) {
+            json body;
+            try {
+                body = json::parse(req.body);
+            } catch (const std::exception& e) {
+                SendJson(res,
+                         json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                         400);
+                return;
+            }
+
+            VideoRecorder::Config cfg;
+            cfg.output_path = body.value("output", std::string{});
+            cfg.ffmpeg_path = body.value("ffmpeg", std::string{});
+            cfg.encoder = body.value("encoder", std::string{"h264_amf"});
+            cfg.mode = body.value("mode", std::string{"realtime"});
+            cfg.width = std::clamp<u32>(body.value("width", DefaultCaptureWidth), 64, 3840);
+            cfg.height = std::clamp<u32>(body.value("height", DefaultCaptureHeight), 64, 2160);
+            cfg.fps = std::clamp<u32>(body.value("fps", 60U), 1U, 120U);
+            cfg.qp = std::clamp<int>(body.value("qp", 23), 10, 45);
+            cfg.duration_s = std::max<double>(0.0, body.value("duration_s", 0.0));
+            cfg.write_meta = body.value("write_meta", true);
+
+            std::scoped_lock lk{record_mutex};
+            std::string err;
+            if (!recorder.Start(cfg, err)) {
+                SendJson(res, json{{"ok", false}, {"error", err}}, 409);
+                return;
+            }
+
+            auto& rsettings = system.Renderer().Settings();
+            rsettings.stream_width = cfg.width;
+            rsettings.stream_height = cfg.height;
+            {
+                std::scoped_lock cblk{rsettings.autotest_callback_mutex};
+                rsettings.stream_frame_callback = [this](const u8* bgra, u32 w, u32 h, u64 fidx,
+                                                         u64 ts_us) {
+                    recorder.PushFrame(bgra, w, h, fidx, ts_us);
+                };
+            }
+            rsettings.stream_active.store(true, std::memory_order_release);
+
+            SendJson(res, recorder.Status());
+        });
+
+        server.Post("/record/stop", [this](const httplib::Request&, httplib::Response& res) {
+            std::scoped_lock lk{record_mutex};
+            auto& rsettings = system.Renderer().Settings();
+            rsettings.stream_active.store(false, std::memory_order_release);
+            {
+                std::scoped_lock cblk{rsettings.autotest_callback_mutex};
+                rsettings.stream_frame_callback = nullptr;
+            }
+            SendJson(res, recorder.Stop());
+        });
+
+        server.Get("/record/status", [this](const httplib::Request&, httplib::Response& res) {
+            std::scoped_lock lk{record_mutex};
+            SendJson(res, recorder.Status());
         });
 
         server.Post("/window", [this](const httplib::Request& req, httplib::Response& res) {
@@ -586,7 +437,8 @@ struct AutotestServer::Impl {
                 emu_window.RequestSetVisible(visible);
                 SendJson(res, json{{"ok", true}, {"requested_visible", visible}});
             } catch (const std::exception& e) {
-                SendJson(res, json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                SendJson(res,
+                         json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
                          400);
             }
         });
@@ -639,6 +491,12 @@ void AutotestServer::Stop() {
         std::scoped_lock lock{rsettings.autotest_callback_mutex};
         rsettings.on_frame_callback = nullptr;
         rsettings.stream_frame_callback = nullptr;
+    }
+    {
+        std::scoped_lock rlk{impl->record_mutex};
+        if (impl->recorder.IsActive()) {
+            impl->recorder.Stop();
+        }
     }
     impl->server.stop();
     if (impl->server_thread.joinable()) {

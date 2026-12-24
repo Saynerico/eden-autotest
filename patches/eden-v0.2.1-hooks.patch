@@ -150,15 +150,20 @@ index 4fb88b2..b51b3d2 100644
  
  } // namespace Vulkan
 diff --git a/src/yuzu_cmd/CMakeLists.txt b/src/yuzu_cmd/CMakeLists.txt
-index 35df53f..134685f 100644
+index 35df53f..e78f885 100644
 --- a/src/yuzu_cmd/CMakeLists.txt
 +++ b/src/yuzu_cmd/CMakeLists.txt
-@@ -25,6 +25,8 @@ else()
+@@ -25,6 +25,13 @@ else()
  endif()
  
  add_executable(yuzu-cmd
++    autotest/autotest_input.cpp
++    autotest/autotest_input.h
++    autotest/autotest_recorder.cpp
++    autotest/autotest_recorder.h
 +    autotest/autotest_server.cpp
 +    autotest/autotest_server.h
++    autotest/autotest_types.h
      emu_window/emu_window_sdl2.cpp
      emu_window/emu_window_sdl2.h
      emu_window/emu_window_sdl2_null.cpp
@@ -307,7 +312,7 @@ index 9467d16..32dbee0 100644
  
      std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
-index 54cc832..f262e8d 100644
+index 54cc832..d5c4fa8 100644
 --- a/src/yuzu_cmd/yuzu.cpp
 +++ b/src/yuzu_cmd/yuzu.cpp
 @@ -30,6 +30,7 @@
@@ -318,11 +323,12 @@ index 54cc832..f262e8d 100644
  #include "yuzu_cmd/emu_window/emu_window_sdl2.h"
  #ifdef HAS_OPENGL
  #include "yuzu_cmd/emu_window/emu_window_sdl2_gl.h"
-@@ -206,12 +207,17 @@ int main(int argc, char** argv) {
+@@ -206,12 +207,19 @@ int main(int argc, char** argv) {
      std::optional<u16> override_gdb_port{};
      bool use_multiplayer = false;
      bool fullscreen = false;
 +    bool hidden_window = false;
++    bool enable_audio = false;
 +    std::optional<u16> autotest_port{};
      std::string nickname{};
      std::string password{};
@@ -332,16 +338,18 @@ index 54cc832..f262e8d 100644
  
 +    constexpr int OptAutotestPort = 1001;
 +    constexpr int OptHidden = 1002;
++    constexpr int OptAudio = 1003;
 +
      static struct option long_options[] = {
          // clang-format off
          {"debug", no_argument, 0, 'd'},
-@@ -224,13 +230,23 @@ int main(int argc, char** argv) {
+@@ -224,13 +232,28 @@ int main(int argc, char** argv) {
          {"user", required_argument, 0, 'u'},
          {"version", no_argument, 0, 'v'},
          {"input-profile", no_argument, 0, 'i'},
 +        {"autotest-port", required_argument, 0, OptAutotestPort},
 +        {"hidden", no_argument, 0, OptHidden},
++        {"audio", no_argument, 0, OptAudio},
          {0, 0, 0, 0},
          // clang-format on
      };
@@ -358,10 +366,27 @@ index 54cc832..f262e8d 100644
 +                hidden_window = true;
 +                continue;
 +            }
++            if (arg == OptAudio) {
++                enable_audio = true;
++                continue;
++            }
              switch (char(arg)) {
              case 'd':
                  override_gdb_port = uint16_t(atoi(optarg));
-@@ -359,7 +375,8 @@ int main(int argc, char** argv) {
+@@ -346,6 +369,12 @@ int main(int argc, char** argv) {
+ 
+     InputCommon::InputSubsystem input_subsystem{};
+ 
++    if ((autotest_port.has_value() || hidden_window) && !enable_audio) {
++        Settings::values.volume.SetValue(0);
++        Settings::values.audio_muted.SetValue(true);
++        Settings::values.sink_id.SetValue(Settings::AudioEngine::Null);
++    }
++
+     // Apply the command line arguments
+     system.ApplySettings();
+ 
+@@ -359,7 +388,8 @@ int main(int argc, char** argv) {
          break;
  #endif
      case Settings::RendererBackend::Vulkan:
@@ -371,7 +396,7 @@ index 54cc832..f262e8d 100644
          break;
      case Settings::RendererBackend::Null:
          emu_window = std::make_unique<EmuWindow_SDL2_Null>(&input_subsystem, system, fullscreen);
-@@ -438,6 +455,13 @@ int main(int argc, char** argv) {
+@@ -438,6 +468,13 @@ int main(int argc, char** argv) {
              [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
      }
  
@@ -385,7 +410,7 @@ index 54cc832..f262e8d 100644
      system.RegisterExitCallback([&] {
          // Just exit right away.
          exit(0);
-@@ -451,6 +475,9 @@ int main(int argc, char** argv) {
+@@ -451,6 +488,9 @@ int main(int argc, char** argv) {
      }
      system.DetachDebugger();
      void(system.Pause());

@@ -41,6 +41,10 @@ DEFAULT_FFMPEG_EXE = _resolve_default_ffmpeg_exe()
 DEFAULT_GAMES_DIR = os.environ.get("EDEN_GAMES_DIR", "").strip()
 DEFAULT_DISPLAY = int(os.environ.get("EDEN_DEFAULT_DISPLAY", "0"))
 DEFAULT_HIDDEN = os.environ.get("EDEN_DEFAULT_HIDDEN", "false").lower() in ("1", "true", "yes")
+DEFAULT_AUDIO = os.environ.get("EDEN_DEFAULT_AUDIO", "false").lower() in ("1", "true", "yes")
+DEFAULT_ENCODER = os.environ.get("EDEN_DEFAULT_ENCODER", "auto").strip() or "auto"
+DEFAULT_QP = int(os.environ.get("EDEN_DEFAULT_QP", "23"))
+DEFAULT_FPS = int(os.environ.get("EDEN_DEFAULT_FPS", "60"))
 
 
 def _find_free_port(start: int = 18900, end: int = 18999) -> int:
@@ -141,7 +145,7 @@ class SessionManager:
         title_id: str = "",
         hidden: bool = DEFAULT_HIDDEN,
         display: int = DEFAULT_DISPLAY,
-        audio: bool = False,
+        audio: bool = DEFAULT_AUDIO,
         cpu_boost: bool = False,
         speed_limit: int = 100,
         docked: bool = True,

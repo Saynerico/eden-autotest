@@ -5,7 +5,11 @@ param(
     [string]$FfmpegExe = "",
     [string]$GamesDir = "",
     [int]$DefaultDisplay = 0,
-    [switch]$DefaultHidden
+    [switch]$DefaultHidden,
+    [switch]$DefaultAudio,
+    [string]$DefaultEncoder = "auto",
+    [int]$DefaultQp = 23,
+    [int]$DefaultFps = 60
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,6 +54,10 @@ $EnvBlock = [ordered]@{
     EDEN_FFMPEG_EXE      = $FfmpegExe
     EDEN_DEFAULT_DISPLAY = "$DefaultDisplay"
     EDEN_DEFAULT_HIDDEN  = if ($DefaultHidden) { "true" } else { "false" }
+    EDEN_DEFAULT_AUDIO   = if ($DefaultAudio) { "true" } else { "false" }
+    EDEN_DEFAULT_ENCODER = $DefaultEncoder
+    EDEN_DEFAULT_QP      = "$DefaultQp"
+    EDEN_DEFAULT_FPS     = "$DefaultFps"
 }
 if ($GamesDir) {
     $EnvBlock["EDEN_GAMES_DIR"] = $GamesDir

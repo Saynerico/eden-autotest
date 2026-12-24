@@ -60,6 +60,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 ### Window & CLI Flags
 
 - `--autotest-port <port>` — start the localhost HTTP RPC server (`127.0.0.1:<port>`).
+- `--autotest-host <ip>` — bind address for the RPC server (default `127.0.0.1`).
 - `--display <index>` — open on a specific monitor (`0` = primary/Monitor 1, `1` = Monitor 2, etc.) without stealing focus on Windows.
 - `--hidden` — run completely offscreen with no visible window.
 - `--audio` — enable audio (muted with null sink by default in autotest mode).
+
+### Optional MCP Environment Defaults
+
+- `EDEN_AUTOTEST_EXE` — path to `eden-autotest.exe` (default `./dist/eden-autotest.exe`).
+- `EDEN_FFMPEG_EXE` — path to `ffmpeg` (default `ffmpeg` on `PATH`).
+- `EDEN_GAMES_DIR` — default folder scanned by `eden_list_games`.
+- `EDEN_DEFAULT_DISPLAY` — default monitor index (default `0`).
+- `EDEN_DEFAULT_HIDDEN` — start hidden by default (`true`/`false`, default `false`).
+- `EDEN_DEFAULT_AUDIO` — start unmuted by default (`true`/`false`, default `false`).
+- `EDEN_DEFAULT_ENCODER` — force video encoder (`auto`, `h264_amf`, `h264_nvenc`, `h264_qsv`, `libx264`; default `auto`).
+- `EDEN_DEFAULT_QP` / `EDEN_DEFAULT_FPS` — default recording quality and container FPS (defaults `23` and `60`).

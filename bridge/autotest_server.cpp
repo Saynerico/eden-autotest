@@ -52,6 +52,7 @@ struct AutotestServer::Impl {
     Core::System& system;
     InputCommon::InputSubsystem& input_subsystem;
     EmuWindow_SDL2& emu_window;
+    std::string host;
     u16 port;
 
     httplib::Server server;
@@ -77,9 +78,9 @@ struct AutotestServer::Impl {
     VideoRecorder recorder;
 
     Impl(Core::System& system_, InputCommon::InputSubsystem& input_subsystem_,
-         EmuWindow_SDL2& emu_window_, u16 port_)
+         EmuWindow_SDL2& emu_window_, u16 port_, std::string host_)
         : system{system_}, input_subsystem{input_subsystem_}, emu_window{emu_window_},
-          port{port_} {}
+          host{std::move(host_)}, port{port_} {}
 
     void OnFrame(u64 frame_idx, u64 timestamp_us) {
         {
@@ -451,8 +452,8 @@ struct AutotestServer::Impl {
 };
 
 AutotestServer::AutotestServer(Core::System& system, InputCommon::InputSubsystem& input_subsystem,
-                               EmuWindow_SDL2& emu_window, u16 port)
-    : impl{std::make_unique<Impl>(system, input_subsystem, emu_window, port)} {}
+                               EmuWindow_SDL2& emu_window, u16 port, std::string host)
+    : impl{std::make_unique<Impl>(system, input_subsystem, emu_window, port, std::move(host))} {}
 
 AutotestServer::~AutotestServer() {
     Stop();
@@ -474,9 +475,9 @@ void AutotestServer::Start() {
 
     impl->RegisterRoutes();
     impl->server_thread = std::thread([this] {
-        LOG_INFO(Frontend, "Autotest RPC server listening on http://127.0.0.1:{}", impl->port);
-        if (!impl->server.listen("127.0.0.1", impl->port)) {
-            LOG_ERROR(Frontend, "Autotest RPC server failed to bind 127.0.0.1:{}", impl->port);
+        LOG_INFO(Frontend, "Autotest RPC server listening on http://{}:{}", impl->host, impl->port);
+        if (!impl->server.listen(impl->host, impl->port)) {
+            LOG_ERROR(Frontend, "Autotest RPC server failed to bind {}:{}", impl->host, impl->port);
         }
     });
 }

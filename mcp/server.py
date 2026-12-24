@@ -13,10 +13,14 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ImageContent, TextContent
 
 from session import (
+    DEFAULT_AUDIO,
     DEFAULT_DISPLAY,
+    DEFAULT_ENCODER,
     DEFAULT_FFMPEG_EXE,
+    DEFAULT_FPS,
     DEFAULT_GAMES_DIR,
     DEFAULT_HIDDEN,
+    DEFAULT_QP,
     SessionManager,
 )
 from staging import discover_games, save_snapshot_op
@@ -49,7 +53,7 @@ def eden_launch(
     title_id: str = "",
     hidden: bool = DEFAULT_HIDDEN,
     display: int = DEFAULT_DISPLAY,
-    audio: bool = False,
+    audio: bool = DEFAULT_AUDIO,
     cpu_boost: bool = False,
     speed_limit: int = 100,
     docked: bool = True,
@@ -195,9 +199,9 @@ def eden_window(visible: bool, session_id: str = "default") -> dict[str, Any]:
 @mcp.tool()
 def eden_record_start(
     output_path: str,
-    fps: int = 60,
-    qp: int = 23,
-    encoder: str = "auto",
+    fps: int = DEFAULT_FPS,
+    qp: int = DEFAULT_QP,
+    encoder: str = DEFAULT_ENCODER,
     mode: str = "realtime",
     duration_s: float = 0.0,
     width: int = 1280,

@@ -30,7 +30,7 @@ namespace Autotest {
 class AutotestServer {
 public:
     AutotestServer(Core::System& system, InputCommon::InputSubsystem& input_subsystem,
-                   EmuWindow_SDL2& emu_window, u16 port);
+                   EmuWindow_SDL2& emu_window, u16 port, std::string host = "127.0.0.1");
     ~AutotestServer();
 
     AutotestServer(const AutotestServer&) = delete;

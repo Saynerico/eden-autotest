@@ -31,13 +31,13 @@ cd ..
 
 ## MCP Server Setup
 
+Run the setup script (uses `uv` if installed, otherwise `python -m venv`) to create `mcp/.venv` and print a ready-to-paste MCP config with your local paths:
+
 ```powershell
-cd mcp
-uv venv .venv
-uv pip install --python .venv\Scripts\python.exe "mcp>=1.2.0" "httpx>=0.27.0"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 ```
 
-`mcp/server.py` is a standard **Model Context Protocol (MCP) stdio server** and works with any MCP-compatible client or harness (Claude Desktop, Claude Code, Codex, Cursor, Hermes, Antigravity, etc.). Add it to your client's MCP config:
+`mcp/server.py` is a standard **Model Context Protocol (MCP) stdio server** and works with any MCP-compatible client or harness (Claude Desktop, Claude Code, Codex, Cursor, Hermes, Antigravity, etc.). Example config:
 
 ```json
 {

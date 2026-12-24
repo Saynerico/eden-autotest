@@ -78,6 +78,13 @@ def eden_launch(
 
 
 @mcp.tool()
+def eden_sessions() -> dict[str, Any]:
+    """List active eden-autotest sessions (session_id, alive, pid, port, title_id, staged_mods)."""
+    sessions = manager.list_sessions()
+    return {"ok": True, "count": len(sessions), "sessions": sessions}
+
+
+@mcp.tool()
 def eden_status(frames: int = 60, session_id: str = "default") -> dict[str, Any]:
     """Get live emulator status, FPS, paused/visible state, and recent frametime percentiles."""
     sess = manager.get(session_id)
@@ -213,6 +220,12 @@ def eden_record_start(
     if os.path.isfile(DEFAULT_FFMPEG_EXE):
         payload["ffmpeg"] = DEFAULT_FFMPEG_EXE
     return sess.client.record_start(payload)
+
+
+@mcp.tool()
+def eden_record_status(session_id: str = "default") -> dict[str, Any]:
+    """Check active recording progress (elapsed_s, frames_received/written/dropped, encoder)."""
+    return manager.get(session_id).client.record_status()
 
 
 @mcp.tool()

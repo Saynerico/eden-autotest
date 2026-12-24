@@ -64,15 +64,28 @@ inline json ComputeFrametimeStats(const std::vector<u64>& timestamps_us,
         return sorted[idx];
     };
 
+    const double median_ms = pct(0.50);
+    const double stutter_threshold_ms = median_ms * 1.5;
+    std::size_t stutter_count = 0;
+    for (double v : deltas_ms) {
+        if (v > stutter_threshold_ms) {
+            ++stutter_count;
+        }
+    }
+    const double stutter_pct =
+        100.0 * static_cast<double>(stutter_count) / static_cast<double>(sorted.size());
+
     return json{
         {"samples", sorted.size()},
         {"avg_ms", avg_ms},
         {"avg_fps", avg_ms > 0.0 ? 1000.0 / avg_ms : 0.0},
         {"min_ms", sorted.front()},
-        {"median_ms", pct(0.50)},
+        {"median_ms", median_ms},
         {"p95_ms", pct(0.95)},
         {"p99_ms", pct(0.99)},
         {"max_ms", sorted.back()},
+        {"stutter_count", stutter_count},
+        {"stutter_pct", stutter_pct},
     };
 }
 

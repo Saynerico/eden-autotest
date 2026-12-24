@@ -14,6 +14,7 @@ from mcp.types import ImageContent, TextContent
 
 from session import (
     DEFAULT_AUDIO,
+    DEFAULT_AUTO_PAUSE,
     DEFAULT_DISPLAY,
     DEFAULT_ENCODER,
     DEFAULT_FFMPEG_EXE,
@@ -54,6 +55,7 @@ def eden_launch(
     hidden: bool = DEFAULT_HIDDEN,
     display: int = DEFAULT_DISPLAY,
     audio: bool = DEFAULT_AUDIO,
+    auto_pause: bool = DEFAULT_AUTO_PAUSE,
     cpu_boost: bool = False,
     speed_limit: int = 100,
     docked: bool = True,
@@ -63,7 +65,7 @@ def eden_launch(
     wait_frames: int = 1,
     session_id: str = "default",
 ) -> dict[str, Any]:
-    """Launch any Switch ROM in eden-autotest.exe (muted by default; defaults to Monitor 1 unless EDEN_DEFAULT_DISPLAY/display or hidden=True is set)."""
+    """Launch any Switch ROM in eden-autotest.exe (muted & auto_pause=True by default; set auto_pause=False for continuous live play)."""
     return manager.launch(
         rom_path,
         session_id=session_id,
@@ -72,6 +74,7 @@ def eden_launch(
         hidden=hidden,
         display=display,
         audio=audio,
+        auto_pause=auto_pause,
         cpu_boost=cpu_boost,
         speed_limit=speed_limit,
         docked=docked,
@@ -104,10 +107,16 @@ def eden_screenshot(
     output_path: str = "",
     width: int = 1280,
     height: int = 720,
+    pause: bool | None = None,
     session_id: str = "default",
 ) -> list[TextContent | ImageContent]:
-    """Capture a native Vulkan framebuffer PNG (works hidden, minimized, behind windows, and under Win+L)."""
+    """Capture a native Vulkan framebuffer PNG. Pauses emulation by default when auto_pause=True (pass pause=False for zero-pause live mode)."""
     sess = manager.get(session_id)
+    should_pause = pause if pause is not None else (sess.auto_pause and not sess.recording)
+    if should_pause and not sess.is_paused:
+        sess.client.pause()
+        sess.is_paused = True
+
     png_bytes, meta = sess.client.screenshot(width=width, height=height, fmt="png")
 
     if output_path:
@@ -123,6 +132,7 @@ def eden_screenshot(
         "ok": True,
         "path": str(out_p),
         "bytes": len(png_bytes),
+        "paused": sess.is_paused,
         **meta,
     }
     return [
@@ -143,10 +153,16 @@ def eden_input(
     sequence: list[dict[str, Any]] | None = None,
     reset: bool = False,
     player: int = 0,
+    resume: bool = True,
+    re_pause: bool | None = None,
     session_id: str = "default",
 ) -> dict[str, Any]:
-    """Send background Pro Controller input directly into Eden's VirtualGamepad (zero OS focus or SendInput)."""
+    """Send background Pro Controller input into VirtualGamepad. Auto-resumes if paused and re-pauses after when auto_pause=True (pass re_pause=False or auto_pause=False for continuous live play)."""
     sess = manager.get(session_id)
+    if resume and sess.is_paused:
+        sess.client.resume()
+        sess.is_paused = False
+
     payload: dict[str, Any] = {"player": player}
     if sequence is not None:
         payload["sequence"] = sequence
@@ -167,19 +183,33 @@ def eden_input(
             payload["hold_ms"] = hold_ms
         if wait_ms > 0:
             payload["wait_ms"] = wait_ms
-    return sess.client.send_input(payload)
+    resp = sess.client.send_input(payload)
+
+    should_repause = re_pause if re_pause is not None else (sess.auto_pause and not sess.recording)
+    if should_repause and not sess.is_paused:
+        sess.client.pause()
+        sess.is_paused = True
+
+    resp["paused"] = sess.is_paused
+    return resp
 
 
 @mcp.tool()
 def eden_pause(session_id: str = "default") -> dict[str, Any]:
     """Pause emulation cleanly (caches latest screenshot before pausing)."""
-    return manager.get(session_id).client.pause()
+    sess = manager.get(session_id)
+    resp = sess.client.pause()
+    sess.is_paused = bool(resp.get("paused", True))
+    return resp
 
 
 @mcp.tool()
 def eden_resume(session_id: str = "default") -> dict[str, Any]:
     """Resume emulation after pause."""
-    return manager.get(session_id).client.resume()
+    sess = manager.get(session_id)
+    resp = sess.client.resume()
+    sess.is_paused = bool(resp.get("paused", False))
+    return resp
 
 
 @mcp.tool()
@@ -187,7 +217,10 @@ def eden_step_frames(
     frames: int = 1, timeout_ms: int = 5000, session_id: str = "default"
 ) -> dict[str, Any]:
     """Advance emulation by exactly N rendered frames and re-pause."""
-    return manager.get(session_id).client.step_frames(frames=frames, timeout_ms=timeout_ms)
+    sess = manager.get(session_id)
+    resp = sess.client.step_frames(frames=frames, timeout_ms=timeout_ms)
+    sess.is_paused = bool(resp.get("paused", True))
+    return resp
 
 
 @mcp.tool()
@@ -224,7 +257,13 @@ def eden_record_start(
     }
     if os.path.isfile(DEFAULT_FFMPEG_EXE):
         payload["ffmpeg"] = DEFAULT_FFMPEG_EXE
-    return sess.client.record_start(payload)
+    if sess.is_paused:
+        sess.client.resume()
+        sess.is_paused = False
+    resp = sess.client.record_start(payload)
+    if resp.get("recording"):
+        sess.recording = True
+    return resp
 
 
 @mcp.tool()
@@ -236,7 +275,9 @@ def eden_record_status(session_id: str = "default") -> dict[str, Any]:
 @mcp.tool()
 def eden_record_stop(session_id: str = "default") -> dict[str, Any]:
     """Stop active video capture, finalize the MP4, and return exact engine frametime stats."""
-    return manager.get(session_id).client.record_stop()
+    sess = manager.get(session_id)
+    sess.recording = False
+    return sess.client.record_stop()
 
 
 @mcp.tool(structured_output=False)

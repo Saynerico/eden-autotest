@@ -73,5 +73,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 - `EDEN_DEFAULT_DISPLAY` — default monitor index (default `0`).
 - `EDEN_DEFAULT_HIDDEN` — start hidden by default (`true`/`false`, default `false`).
 - `EDEN_DEFAULT_AUDIO` — start unmuted by default (`true`/`false`, default `false`).
+- `EDEN_DEFAULT_AUTO_PAUSE` — auto-pause on `eden_screenshot` and resume/re-pause around `eden_input` so the game freezes while an LLM thinks (`true`/`false`, default `true`; set `false` or pass `auto_pause=False` / `pause=False` for continuous live play with fast local LLMs).
 - `EDEN_DEFAULT_ENCODER` — force video encoder (`auto`, `h264_amf`, `h264_nvenc`, `h264_qsv`, `libx264`; default `auto`).
 - `EDEN_DEFAULT_QP` / `EDEN_DEFAULT_FPS` — default recording quality and container FPS (defaults `23` and `60`).

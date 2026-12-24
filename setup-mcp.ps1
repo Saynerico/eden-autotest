@@ -7,6 +7,7 @@ param(
     [int]$DefaultDisplay = 0,
     [switch]$DefaultHidden,
     [switch]$DefaultAudio,
+    [switch]$DisableAutoPause,
     [string]$DefaultEncoder = "auto",
     [int]$DefaultQp = 23,
     [int]$DefaultFps = 60
@@ -53,9 +54,10 @@ $EnvBlock = [ordered]@{
     EDEN_AUTOTEST_EXE    = $EdenExe
     EDEN_FFMPEG_EXE      = $FfmpegExe
     EDEN_DEFAULT_DISPLAY = "$DefaultDisplay"
-    EDEN_DEFAULT_HIDDEN  = if ($DefaultHidden) { "true" } else { "false" }
-    EDEN_DEFAULT_AUDIO   = if ($DefaultAudio) { "true" } else { "false" }
-    EDEN_DEFAULT_ENCODER = $DefaultEncoder
+    EDEN_DEFAULT_HIDDEN     = if ($DefaultHidden) { "true" } else { "false" }
+    EDEN_DEFAULT_AUDIO      = if ($DefaultAudio) { "true" } else { "false" }
+    EDEN_DEFAULT_AUTO_PAUSE = if ($DisableAutoPause) { "false" } else { "true" }
+    EDEN_DEFAULT_ENCODER    = $DefaultEncoder
     EDEN_DEFAULT_QP      = "$DefaultQp"
     EDEN_DEFAULT_FPS     = "$DefaultFps"
 }

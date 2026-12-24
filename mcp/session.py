@@ -42,6 +42,11 @@ DEFAULT_GAMES_DIR = os.environ.get("EDEN_GAMES_DIR", "").strip()
 DEFAULT_DISPLAY = int(os.environ.get("EDEN_DEFAULT_DISPLAY", "0"))
 DEFAULT_HIDDEN = os.environ.get("EDEN_DEFAULT_HIDDEN", "false").lower() in ("1", "true", "yes")
 DEFAULT_AUDIO = os.environ.get("EDEN_DEFAULT_AUDIO", "false").lower() in ("1", "true", "yes")
+DEFAULT_AUTO_PAUSE = os.environ.get("EDEN_DEFAULT_AUTO_PAUSE", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+)
 DEFAULT_ENCODER = os.environ.get("EDEN_DEFAULT_ENCODER", "auto").strip() or "auto"
 DEFAULT_QP = int(os.environ.get("EDEN_DEFAULT_QP", "23"))
 DEFAULT_FPS = int(os.environ.get("EDEN_DEFAULT_FPS", "60"))
@@ -70,6 +75,9 @@ class EdenSession:
     staged_mods: list[str]
     hidden: bool
     audio: bool
+    auto_pause: bool = True
+    is_paused: bool = False
+    recording: bool = False
 
     def is_alive(self) -> bool:
         return self.process.poll() is None
@@ -146,6 +154,7 @@ class SessionManager:
         hidden: bool = DEFAULT_HIDDEN,
         display: int = DEFAULT_DISPLAY,
         audio: bool = DEFAULT_AUDIO,
+        auto_pause: bool = DEFAULT_AUTO_PAUSE,
         cpu_boost: bool = False,
         speed_limit: int = 100,
         docked: bool = True,
@@ -261,6 +270,7 @@ class SessionManager:
             staged_mods=staged_names,
             hidden=hidden,
             audio=audio,
+            auto_pause=auto_pause,
         )
         self._sessions[session_id] = sess
 
@@ -273,6 +283,7 @@ class SessionManager:
             "staged_mods": staged_names,
             "hidden": hidden,
             "audio": audio,
+            "auto_pause": auto_pause,
             "health": last_health,
         }
         if save_result is not None:

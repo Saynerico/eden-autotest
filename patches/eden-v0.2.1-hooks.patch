@@ -344,7 +344,7 @@ index 9467d16..213c512 100644
  
      std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
-index 54cc832..b0269c5 100644
+index 54cc832..c43277c 100644
 --- a/src/yuzu_cmd/yuzu.cpp
 +++ b/src/yuzu_cmd/yuzu.cpp
 @@ -30,6 +30,7 @@
@@ -433,20 +433,19 @@ index 54cc832..b0269c5 100644
              switch (char(arg)) {
              case 'd':
                  override_gdb_port = uint16_t(atoi(optarg));
-@@ -346,6 +388,12 @@ int main(int argc, char** argv) {
+@@ -346,6 +388,11 @@ int main(int argc, char** argv) {
  
      InputCommon::InputSubsystem input_subsystem{};
  
 +    if ((autotest_port.has_value() || hidden_window) && !enable_audio) {
 +        Settings::values.volume.SetValue(0);
 +        Settings::values.audio_muted.SetValue(true);
-+        Settings::values.sink_id.SetValue(Settings::AudioEngine::Null);
 +    }
 +
      // Apply the command line arguments
      system.ApplySettings();
  
-@@ -359,7 +407,8 @@ int main(int argc, char** argv) {
+@@ -359,7 +406,8 @@ int main(int argc, char** argv) {
          break;
  #endif
      case Settings::RendererBackend::Vulkan:
@@ -456,7 +455,7 @@ index 54cc832..b0269c5 100644
          break;
      case Settings::RendererBackend::Null:
          emu_window = std::make_unique<EmuWindow_SDL2_Null>(&input_subsystem, system, fullscreen);
-@@ -438,6 +487,13 @@ int main(int argc, char** argv) {
+@@ -438,6 +486,13 @@ int main(int argc, char** argv) {
              [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
      }
  
@@ -470,7 +469,7 @@ index 54cc832..b0269c5 100644
      system.RegisterExitCallback([&] {
          // Just exit right away.
          exit(0);
-@@ -451,6 +507,9 @@ int main(int argc, char** argv) {
+@@ -451,6 +506,9 @@ int main(int argc, char** argv) {
      }
      system.DetachDebugger();
      void(system.Pause());

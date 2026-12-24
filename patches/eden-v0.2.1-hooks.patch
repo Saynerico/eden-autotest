@@ -271,35 +271,67 @@ index 8aec1ef..e4d646d 100644
      /// Internal SDL2 render window
      SDL_Window* render_window{};
 diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
-index c54e5b4..537006d 100644
+index c54e5b4..1c57b0b 100644
 --- a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
 +++ b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.cpp
-@@ -19,16 +19,21 @@
+@@ -17,18 +17,39 @@
+ 
+ #include <SDL.h>
  #include <SDL_syswm.h>
++#ifdef _WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#endif
  
  EmuWindow_SDL2_VK::EmuWindow_SDL2_VK(InputCommon::InputSubsystem* input_subsystem_,
 -                                     Core::System& system_, bool fullscreen)
-+                                     Core::System& system_, bool fullscreen, bool hidden)
++                                     Core::System& system_, bool fullscreen, bool hidden,
++                                     int display_index)
      : EmuWindow_SDL2{input_subsystem_, system_} {
      const std::string window_title = fmt::format("Eden {} | {}-{} (Vulkan)",
                                                   Common::g_build_name,
                                                   Common::g_scm_branch,
                                                   Common::g_scm_desc);
+-    render_window =
+-        SDL_CreateWindow(window_title.c_str(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+-                         Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height,
+-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
++    int pos_x = SDL_WINDOWPOS_UNDEFINED;
++    int pos_y = SDL_WINDOWPOS_UNDEFINED;
++    if (display_index >= 0 && display_index < SDL_GetNumVideoDisplays()) {
++        pos_x = SDL_WINDOWPOS_CENTERED_DISPLAY(display_index);
++        pos_y = SDL_WINDOWPOS_CENTERED_DISPLAY(display_index);
++    }
++
 +    u32 window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-+    if (hidden) {
++    const bool show_no_activate = !hidden && !fullscreen && display_index >= 0;
++    if (hidden || show_no_activate) {
 +        window_flags |= SDL_WINDOW_HIDDEN;
++    }
++    if (hidden) {
 +        is_shown.store(false);
 +    }
-     render_window =
-         SDL_CreateWindow(window_title.c_str(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                          Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height,
--                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-+                         window_flags);
++    render_window = SDL_CreateWindow(window_title.c_str(), pos_x, pos_y,
++                                     Layout::ScreenUndocked::Width, Layout::ScreenUndocked::Height,
++                                     window_flags);
  
      SDL_SysWMinfo wm;
      SDL_VERSION(&wm.version);
+@@ -50,6 +71,10 @@ EmuWindow_SDL2_VK::EmuWindow_SDL2_VK(InputCommon::InputSubsystem* input_subsyste
+     case SDL_SYSWM_TYPE::SDL_SYSWM_WINDOWS:
+         window_info.type = Core::Frontend::WindowSystemType::Windows;
+         window_info.render_surface = reinterpret_cast<void*>(wm.info.win.window);
++        if (show_no_activate) {
++            ShowWindow(wm.info.win.window, SW_SHOWNOACTIVATE);
++            is_shown.store(true);
++        }
+         break;
+ #endif
+ #ifdef SDL_VIDEO_DRIVER_X11
 diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
-index 9467d16..32dbee0 100644
+index 9467d16..213c512 100644
 --- a/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
 +++ b/src/yuzu_cmd/emu_window/emu_window_sdl2_vk.h
 @@ -19,7 +19,7 @@ class InputSubsystem;
@@ -307,12 +339,12 @@ index 9467d16..32dbee0 100644
  public:
      explicit EmuWindow_SDL2_VK(InputCommon::InputSubsystem* input_subsystem_, Core::System& system,
 -                               bool fullscreen);
-+                               bool fullscreen, bool hidden = false);
++                               bool fullscreen, bool hidden = false, int display_index = -1);
      ~EmuWindow_SDL2_VK() override;
  
      std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
-index 54cc832..d5c4fa8 100644
+index 54cc832..b0269c5 100644
 --- a/src/yuzu_cmd/yuzu.cpp
 +++ b/src/yuzu_cmd/yuzu.cpp
 @@ -30,6 +30,7 @@
@@ -323,13 +355,29 @@ index 54cc832..d5c4fa8 100644
  #include "yuzu_cmd/emu_window/emu_window_sdl2.h"
  #ifdef HAS_OPENGL
  #include "yuzu_cmd/emu_window/emu_window_sdl2_gl.h"
-@@ -206,12 +207,19 @@ int main(int argc, char** argv) {
+@@ -73,7 +74,12 @@ static void PrintHelp(const char* argv0) {
+                  "-p, --program         Pass following string as arguments to executable\n"
+                  "-u, --user            Select a specific user profile from 0 to 7\n"
+                  "-d, --debug           Run the GDB stub on a port from 1 to 65535\n"
+-                 "-v, --version         Output version information and exit\n";
++                 "-v, --version         Output version information and exit\n"
++                 "    --autotest-port   Start autotest HTTP RPC server on port (1-65535)\n"
++                 "    --autotest-host   Bind address for autotest RPC (default: 127.0.0.1)\n"
++                 "    --display         Monitor index to open on (0=primary, 1=secondary, ...)\n"
++                 "    --hidden          Run offscreen with no visible window\n"
++                 "    --audio           Keep audio enabled in autotest/hidden mode (muted by default)\n";
+ }
+ 
+ static void PrintVersion() {
+@@ -206,12 +212,23 @@ int main(int argc, char** argv) {
      std::optional<u16> override_gdb_port{};
      bool use_multiplayer = false;
      bool fullscreen = false;
 +    bool hidden_window = false;
 +    bool enable_audio = false;
++    int display_index = -1;
 +    std::optional<u16> autotest_port{};
++    std::string autotest_host{"127.0.0.1"};
      std::string nickname{};
      std::string password{};
      std::string address{};
@@ -339,17 +387,21 @@ index 54cc832..d5c4fa8 100644
 +    constexpr int OptAutotestPort = 1001;
 +    constexpr int OptHidden = 1002;
 +    constexpr int OptAudio = 1003;
++    constexpr int OptDisplay = 1004;
++    constexpr int OptAutotestHost = 1005;
 +
      static struct option long_options[] = {
          // clang-format off
          {"debug", no_argument, 0, 'd'},
-@@ -224,13 +232,28 @@ int main(int argc, char** argv) {
+@@ -224,13 +241,38 @@ int main(int argc, char** argv) {
          {"user", required_argument, 0, 'u'},
          {"version", no_argument, 0, 'v'},
          {"input-profile", no_argument, 0, 'i'},
 +        {"autotest-port", required_argument, 0, OptAutotestPort},
++        {"autotest-host", required_argument, 0, OptAutotestHost},
 +        {"hidden", no_argument, 0, OptHidden},
 +        {"audio", no_argument, 0, OptAudio},
++        {"display", required_argument, 0, OptDisplay},
          {0, 0, 0, 0},
          // clang-format on
      };
@@ -362,6 +414,10 @@ index 54cc832..d5c4fa8 100644
 +                autotest_port = static_cast<u16>(atoi(optarg));
 +                continue;
 +            }
++            if (arg == OptAutotestHost) {
++                autotest_host = optarg;
++                continue;
++            }
 +            if (arg == OptHidden) {
 +                hidden_window = true;
 +                continue;
@@ -370,10 +426,14 @@ index 54cc832..d5c4fa8 100644
 +                enable_audio = true;
 +                continue;
 +            }
++            if (arg == OptDisplay) {
++                display_index = atoi(optarg);
++                continue;
++            }
              switch (char(arg)) {
              case 'd':
                  override_gdb_port = uint16_t(atoi(optarg));
-@@ -346,6 +369,12 @@ int main(int argc, char** argv) {
+@@ -346,6 +388,12 @@ int main(int argc, char** argv) {
  
      InputCommon::InputSubsystem input_subsystem{};
  
@@ -386,31 +446,31 @@ index 54cc832..d5c4fa8 100644
      // Apply the command line arguments
      system.ApplySettings();
  
-@@ -359,7 +388,8 @@ int main(int argc, char** argv) {
+@@ -359,7 +407,8 @@ int main(int argc, char** argv) {
          break;
  #endif
      case Settings::RendererBackend::Vulkan:
 -        emu_window = std::make_unique<EmuWindow_SDL2_VK>(&input_subsystem, system, fullscreen);
 +        emu_window = std::make_unique<EmuWindow_SDL2_VK>(&input_subsystem, system, fullscreen,
-+                                                         hidden_window);
++                                                         hidden_window, display_index);
          break;
      case Settings::RendererBackend::Null:
          emu_window = std::make_unique<EmuWindow_SDL2_Null>(&input_subsystem, system, fullscreen);
-@@ -438,6 +468,13 @@ int main(int argc, char** argv) {
+@@ -438,6 +487,13 @@ int main(int argc, char** argv) {
              [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
      }
  
 +    std::unique_ptr<Autotest::AutotestServer> autotest_server;
 +    if (autotest_port.has_value() && *autotest_port > 0) {
 +        autotest_server = std::make_unique<Autotest::AutotestServer>(
-+            system, input_subsystem, *emu_window, *autotest_port);
++            system, input_subsystem, *emu_window, *autotest_port, autotest_host);
 +        autotest_server->Start();
 +    }
 +
      system.RegisterExitCallback([&] {
          // Just exit right away.
          exit(0);
-@@ -451,6 +488,9 @@ int main(int argc, char** argv) {
+@@ -451,6 +507,9 @@ int main(int argc, char** argv) {
      }
      system.DetachDebugger();
      void(system.Pause());

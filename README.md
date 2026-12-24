@@ -17,17 +17,17 @@ Lets scripts or AI agents launch games, send controller input, take screenshots,
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
+Optional flags: `-InstallDir <path>` (default `./dist`), `-EdenTag <tag>` (default `v0.2.1`), `-Clean`.
+
 Requires Visual Studio 2022 Build Tools (x64), CMake, Ninja, and Git. `build.ps1` fetches portable Khronos `glslang` into `tools/glslang/` automatically — no system-wide Vulkan SDK install is required.
 
 ## Upgrading to a newer Eden tag (e.g. `v0.2.2`)
 
 ```powershell
-cd eden-src
-git fetch --tags
-git rebase v0.2.2
-cd ..
-.\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -EdenTag v0.2.2 -Upgrade
 ```
+
+This fetches the new tag, rebases the local `autotest` branch onto it, exports `patches/eden-v0.2.2-hooks.patch`, and rebuilds.
 
 ## MCP Server Setup
 

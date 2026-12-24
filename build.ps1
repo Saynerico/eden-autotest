@@ -1,7 +1,9 @@
 # Builds Eden CLI (yuzu-cmd) from ./eden-src with the autotest bridge
 # and installs the finished binary + runtime DLLs to -InstallDir (default: ./dist).
 param(
+    [string]$EdenTag = "v0.2.1",
     [string]$InstallDir = "",
+    [switch]$Upgrade,
     [switch]$Clean,
     [switch]$SkipInstall
 )
@@ -12,7 +14,8 @@ $ToolRoot   = $PSScriptRoot
 $SrcDir     = Join-Path $ToolRoot "eden-src"
 $BuildDir   = Join-Path $ToolRoot "build"
 $BridgeDir  = Join-Path $ToolRoot "bridge"
-$PatchFile  = Join-Path $ToolRoot "patches\eden-v0.2.1-hooks.patch"
+$PatchDir   = Join-Path $ToolRoot "patches"
+$PatchFile  = Join-Path $PatchDir "eden-$EdenTag-hooks.patch"
 $GlslangDir = Join-Path $ToolRoot "tools\glslang"
 
 if (-not $InstallDir) {
@@ -23,16 +26,30 @@ if (-not $InstallDir) {
     }
 }
 
-# 0. Ensure eden-src exists (clones v0.2.1 + applies hooks patch on a fresh checkout)
+# 0. Ensure eden-src exists (clones $EdenTag + applies hooks patch on a fresh checkout)
 if (-not (Test-Path (Join-Path $SrcDir ".git"))) {
-    Write-Host "==> Cloning Eden v0.2.1 into $SrcDir..."
-    & git clone --branch v0.2.1 --depth 1 --recurse-submodules --shallow-submodules https://git.eden-emu.dev/eden-emu/eden.git $SrcDir
+    Write-Host "==> Cloning Eden $EdenTag into $SrcDir..."
+    & git clone --branch $EdenTag --depth 1 --recurse-submodules --shallow-submodules https://git.eden-emu.dev/eden-emu/eden.git $SrcDir
     if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
     & git -C $SrcDir checkout -b autotest
-    if (Test-Path $PatchFile) {
-        Write-Host "==> Applying hooks patch $PatchFile..."
-        & git -C $SrcDir apply $PatchFile
-        if ($LASTEXITCODE -ne 0) { throw "git apply failed" }
+
+    $ApplyPatch = $PatchFile
+    if (-not (Test-Path $ApplyPatch)) {
+        $LatestPatch = Get-ChildItem -Path $PatchDir -Filter "eden-*-hooks.patch" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+        if ($LatestPatch) { $ApplyPatch = $LatestPatch.FullName }
+    }
+    if (Test-Path $ApplyPatch) {
+        Write-Host "==> Applying hooks patch $ApplyPatch..."
+        & git -C $SrcDir apply $ApplyPatch
+        if ($LASTEXITCODE -ne 0) { throw "git apply failed (resolve conflicts against $EdenTag)" }
+    }
+} elseif ($Upgrade) {
+    Write-Host "==> Fetching Eden tag $EdenTag and rebasing local autotest branch..."
+    & git -C $SrcDir fetch --tags --depth 1 origin "refs/tags/${EdenTag}:refs/tags/${EdenTag}"
+    if ($LASTEXITCODE -ne 0) { throw "git fetch for tag $EdenTag failed" }
+    & git -C $SrcDir rebase $EdenTag
+    if ($LASTEXITCODE -ne 0) {
+        throw "git rebase $EdenTag hit a conflict. Resolve it inside $SrcDir, run 'git rebase --continue', then re-run build.ps1."
     }
 }
 
@@ -42,9 +59,14 @@ New-Item -ItemType Directory -Force -Path $TargetAutotestDir | Out-Null
 Copy-Item -Path (Join-Path $BridgeDir "*") -Destination $TargetAutotestDir -Force
 Write-Host "==> Synced bridge/ -> $TargetAutotestDir"
 
-# Keep patches/eden-v0.2.1-hooks.patch updated with only tracked Eden file diffs
-New-Item -ItemType Directory -Force -Path (Split-Path $PatchFile) | Out-Null
-& git -C $SrcDir diff v0.2.1 -- ":(exclude)src/yuzu_cmd/autotest/*" | Set-Content -Path $PatchFile -Encoding UTF8
+# Keep patches/eden-<tag>-hooks.patch updated with only tracked Eden file diffs
+New-Item -ItemType Directory -Force -Path $PatchDir | Out-Null
+& git -C $SrcDir rev-parse --verify --quiet $EdenTag 1>$null 2>$null
+if ($LASTEXITCODE -eq 0) {
+    & git -C $SrcDir diff $EdenTag -- ":(exclude)src/yuzu_cmd/autotest/*" | Set-Content -Path $PatchFile -Encoding UTF8
+} else {
+    Write-Warning "Tag '$EdenTag' not found in $SrcDir; skipping hook patch export (pass -Upgrade to fetch it)."
+}
 
 # 1. Ensure portable glslangValidator.exe (only external Vulkan tool Eden needs)
 $GlslangExe    = Join-Path $GlslangDir "bin\glslang.exe"

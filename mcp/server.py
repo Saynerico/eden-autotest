@@ -20,6 +20,7 @@ from session import (
     SessionManager,
 )
 from staging import discover_games, save_snapshot_op
+from video import extract_frames
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -232,6 +233,35 @@ def eden_record_status(session_id: str = "default") -> dict[str, Any]:
 def eden_record_stop(session_id: str = "default") -> dict[str, Any]:
     """Stop active video capture, finalize the MP4, and return exact engine frametime stats."""
     return manager.get(session_id).client.record_stop()
+
+
+@mcp.tool(structured_output=False)
+def eden_extract_frames(
+    video_path: str,
+    fps: float = 2.0,
+    start_s: float = 0.0,
+    end_s: float = 0.0,
+    max_frames: int = 8,
+    width: int = 640,
+    contact_sheet: bool = False,
+    output_dir: str = "",
+) -> list[TextContent | ImageContent]:
+    """Extract PNG frames or a tiled contact sheet from a recorded MP4 for image-only LLMs."""
+    info, png_list = extract_frames(
+        video_path,
+        DEFAULT_FFMPEG_EXE,
+        fps=fps,
+        start_s=start_s,
+        end_s=end_s,
+        max_frames=max_frames,
+        width=width,
+        contact_sheet=contact_sheet,
+        output_dir=output_dir,
+    )
+    out: list[TextContent | ImageContent] = [TextContent(type="text", text=json.dumps(info))]
+    for png_bytes in png_list:
+        out.append(Image(data=png_bytes, format="png").to_image_content())
+    return out
 
 
 @mcp.tool()

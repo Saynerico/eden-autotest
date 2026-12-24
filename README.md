@@ -9,7 +9,7 @@ Lets scripts or AI agents launch games, send controller input, take screenshots,
 - `bridge/` — Standalone C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_server.*`) using Eden's bundled `cpp-httplib`, `nlohmann/json`, `stb_image_write`, and `InputCommon::VirtualGamepad`.
 - `patches/` — Minimal tracked hooks against Eden (`eden-v0.2.1-hooks.patch`) enabling offscreen Vulkan screenshots/streaming when hidden, `--autotest-port`, `--hidden`, and 0% muted null audio by default (`--audio` to opt in).
 - `build.ps1` — Clones Eden `v0.2.1` (if absent), applies the hook patch, syncs `bridge/`, builds headless SDL CLI (`yuzu-cmd`) with VS 2022 + Ninja, and installs `eden-autotest.exe` to `./dist` (or `-InstallDir <path>`).
-- `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `server.py`) with isolated config/mod staging and MD5-verified NAND save snapshots.
+- `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `video.py`, `server.py`) with isolated config/mod staging, MD5-verified NAND save snapshots, and `eden_extract_frames` PNG/contact-sheet fallback for image-only LLMs.
 
 ## Building
 

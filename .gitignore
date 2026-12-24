@@ -1,6 +1,7 @@
 # Build artifacts, upstream Eden clone, and portable tools (fetched by build.ps1)
 eden-src/
 build/
+dist/
 tools/
 cpm-cache/
 *.ini

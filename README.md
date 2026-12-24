@@ -8,7 +8,7 @@ Lets scripts or AI agents launch games, send controller input, take screenshots,
 
 - `bridge/` — Standalone C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_server.*`) using Eden's bundled `cpp-httplib`, `nlohmann/json`, `stb_image_write`, and `InputCommon::VirtualGamepad`.
 - `patches/` — Minimal tracked hooks against Eden (`eden-v0.2.1-hooks.patch`) enabling offscreen Vulkan screenshots/streaming when hidden, `--autotest-port`, `--hidden`, and 0% muted null audio by default (`--audio` to opt in).
-- `build.ps1` — Clones Eden `v0.2.1` (if absent), applies the hook patch, syncs `bridge/`, builds headless SDL CLI (`yuzu-cmd`) with VS 2022 + Ninja, and installs `eden-autotest.exe` to `D:\emulators\eden_autotest\`.
+- `build.ps1` — Clones Eden `v0.2.1` (if absent), applies the hook patch, syncs `bridge/`, builds headless SDL CLI (`yuzu-cmd`) with VS 2022 + Ninja, and installs `eden-autotest.exe` to `./dist` (or `-InstallDir <path>`).
 - `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `server.py`) with isolated config/mod staging and MD5-verified NAND save snapshots.
 
 ## Building
@@ -37,4 +37,29 @@ uv venv .venv
 uv pip install --python .venv\Scripts\python.exe "mcp>=1.2.0" "httpx>=0.27.0"
 ```
 
-Register in `~/.gemini/config/mcp_config.json` pointing `command` to `mcp\.venv\Scripts\python.exe` and `args` to `[".../mcp/server.py"]`.
+`mcp/server.py` is a standard **Model Context Protocol (MCP) stdio server** and works with any MCP-compatible client or harness (Claude Desktop, Claude Code, Codex, Cursor, Hermes, Antigravity, etc.). Add it to your client's MCP config:
+
+```json
+{
+  "mcpServers": {
+    "eden-autotest": {
+      "command": "<path-to-repo>\\mcp\\.venv\\Scripts\\python.exe",
+      "args": ["<path-to-repo>\\mcp\\server.py"],
+      "env": {
+        "EDEN_AUTOTEST_EXE": "<path-to-repo>\\dist\\eden-autotest.exe",
+        "EDEN_FFMPEG_EXE": "ffmpeg",
+        "EDEN_GAMES_DIR": "<path-to-your-switch-games>",
+        "EDEN_DEFAULT_DISPLAY": "0",
+        "EDEN_DEFAULT_HIDDEN": "false"
+      }
+    }
+  }
+}
+```
+
+### Window & CLI Flags
+
+- `--autotest-port <port>` — start the localhost HTTP RPC server (`127.0.0.1:<port>`).
+- `--display <index>` — open on a specific monitor (`0` = primary/Monitor 1, `1` = Monitor 2, etc.) without stealing focus on Windows.
+- `--hidden` — run completely offscreen with no visible window.
+- `--audio` — enable audio (muted with null sink by default in autotest mode).

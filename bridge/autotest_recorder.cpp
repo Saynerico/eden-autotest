@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -47,9 +48,11 @@ bool VideoRecorder::Start(const Config& cfg, std::string& error_out) {
 
     config = cfg;
     if (config.ffmpeg_path.empty()) {
-        const std::string default_ff =
-            "D:\\software\\ffmpeg-8.0.1-essentials_build\\bin\\ffmpeg.exe";
-        config.ffmpeg_path = std::filesystem::exists(default_ff) ? default_ff : "ffmpeg";
+        if (const char* env_ff = std::getenv("EDEN_FFMPEG_EXE"); env_ff && *env_ff) {
+            config.ffmpeg_path = env_ff;
+        } else {
+            config.ffmpeg_path = "ffmpeg";
+        }
     }
 
     std::error_code ec;

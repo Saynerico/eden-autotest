@@ -1,19 +1,27 @@
-# Builds Eden CLI (yuzu-cmd) from F:\modding\_tools\eden-autotest\eden-src
-# and installs the finished binary + runtime DLLs to D:\emulators\eden_autotest\
+# Builds Eden CLI (yuzu-cmd) from ./eden-src with the autotest bridge
+# and installs the finished binary + runtime DLLs to -InstallDir (default: ./dist).
 param(
+    [string]$InstallDir = "",
     [switch]$Clean,
     [switch]$SkipInstall
 )
 
 $ErrorActionPreference = "Stop"
 
-$ToolRoot   = "F:\modding\_tools\eden-autotest"
+$ToolRoot   = $PSScriptRoot
 $SrcDir     = Join-Path $ToolRoot "eden-src"
 $BuildDir   = Join-Path $ToolRoot "build"
 $BridgeDir  = Join-Path $ToolRoot "bridge"
 $PatchFile  = Join-Path $ToolRoot "patches\eden-v0.2.1-hooks.patch"
 $GlslangDir = Join-Path $ToolRoot "tools\glslang"
-$InstallDir = "D:\emulators\eden_autotest"
+
+if (-not $InstallDir) {
+    if ($env:EDEN_AUTOTEST_INSTALL_DIR) {
+        $InstallDir = $env:EDEN_AUTOTEST_INSTALL_DIR
+    } else {
+        $InstallDir = Join-Path $ToolRoot "dist"
+    }
+}
 
 # 0. Ensure eden-src exists (clones v0.2.1 + applies hooks patch on a fresh checkout)
 if (-not (Test-Path (Join-Path $SrcDir ".git"))) {
@@ -58,12 +66,23 @@ if (-not (Test-Path $GlslangValExe)) {
     Write-Host "    Prepared portable glslangValidator at $GlslangValExe"
 }
 
-# 2. Load VS 2022 Build Tools x64 environment (explicitly over VS 18 Insiders for stability)
-$VcVars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-if (-not (Test-Path $VcVars)) {
-    throw "VS 2022 Build Tools vcvars64.bat not found at $VcVars"
+# 2. Auto-detect Visual Studio x64 toolchain via vswhere (prefer VS 2022 [17.0, 18.0) for stability)
+$VsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+$VsPath = $null
+if (Test-Path $VsWhere) {
+    $VsPath = & $VsWhere -version "[17.0,18.0)" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+    if (-not $VsPath) {
+        $VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+    }
 }
-Write-Host "==> Loading VS 2022 x64 toolchain environment..."
+if (-not $VsPath) {
+    throw "No Visual Studio installation with C++ x64 build tools found (checked via vswhere.exe)."
+}
+$VcVars = Join-Path $VsPath "VC\Auxiliary\Build\vcvars64.bat"
+if (-not (Test-Path $VcVars)) {
+    throw "vcvars64.bat not found at $VcVars"
+}
+Write-Host "==> Loading MSVC x64 environment from $VsPath..."
 $envLines = cmd /c "`"$VcVars`" >nul && set"
 if ($LASTEXITCODE -ne 0) {
     throw "vcvars64.bat failed with exit code $LASTEXITCODE"
@@ -114,7 +133,7 @@ if (-not (Test-Path $BuiltExe)) {
 }
 Write-Host "==> Built: $BuiltExe ($((Get-Item $BuiltExe).Length) bytes)"
 
-# 5. Install into D:\emulators\eden_autotest\
+# 5. Install finished binary + any runtime DLLs into $InstallDir
 if (-not $SkipInstall) {
     Write-Host "==> Installing to $InstallDir..."
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null

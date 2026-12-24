@@ -16,12 +16,31 @@ from typing import Any
 from client import AutotestClient
 from staging import extract_title_id, save_snapshot_op, stage_mods, write_isolated_config
 
-DEFAULT_EDEN_EXE = os.environ.get(
-    "EDEN_AUTOTEST_EXE", r"D:\emulators\eden_autotest\eden-autotest.exe"
-)
-DEFAULT_FFMPEG_EXE = os.environ.get(
-    "EDEN_FFMPEG_EXE", r"D:\software\ffmpeg-8.0.1-essentials_build\bin\ffmpeg.exe"
-)
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_default_eden_exe() -> str:
+    env_val = os.environ.get("EDEN_AUTOTEST_EXE", "").strip()
+    if env_val:
+        return env_val
+    local_dist = _REPO_ROOT / "dist" / "eden-autotest.exe"
+    if local_dist.is_file():
+        return str(local_dist)
+    return shutil.which("eden-autotest") or str(local_dist)
+
+
+def _resolve_default_ffmpeg_exe() -> str:
+    env_val = os.environ.get("EDEN_FFMPEG_EXE", "").strip()
+    if env_val:
+        return env_val
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+DEFAULT_EDEN_EXE = _resolve_default_eden_exe()
+DEFAULT_FFMPEG_EXE = _resolve_default_ffmpeg_exe()
+DEFAULT_GAMES_DIR = os.environ.get("EDEN_GAMES_DIR", "").strip()
+DEFAULT_DISPLAY = int(os.environ.get("EDEN_DEFAULT_DISPLAY", "0"))
+DEFAULT_HIDDEN = os.environ.get("EDEN_DEFAULT_HIDDEN", "false").lower() in ("1", "true", "yes")
 
 
 def _find_free_port(start: int = 18900, end: int = 18999) -> int:
@@ -120,7 +139,8 @@ class SessionManager:
         session_id: str = "default",
         mods: list[str] | None = None,
         title_id: str = "",
-        hidden: bool = True,
+        hidden: bool = DEFAULT_HIDDEN,
+        display: int = DEFAULT_DISPLAY,
         audio: bool = False,
         cpu_boost: bool = False,
         speed_limit: int = 100,
@@ -176,6 +196,8 @@ class SessionManager:
             cmd = [str(exe), "--autotest-port", str(rpc_port), "--config", str(ini_path)]
             if hidden:
                 cmd.append("--hidden")
+            elif display >= 0:
+                cmd.extend(["--display", str(display)])
             if audio:
                 cmd.append("--audio")
             cmd.append(str(rom))

@@ -12,7 +12,13 @@ from typing import Any
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ImageContent, TextContent
 
-from session import DEFAULT_FFMPEG_EXE, SessionManager
+from session import (
+    DEFAULT_DISPLAY,
+    DEFAULT_FFMPEG_EXE,
+    DEFAULT_GAMES_DIR,
+    DEFAULT_HIDDEN,
+    SessionManager,
+)
 from staging import discover_games, save_snapshot_op
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -23,10 +29,16 @@ manager = SessionManager()
 
 
 @mcp.tool()
-def eden_list_games(games_dir: str = r"E:\Games\Emulated\Switch\Games") -> dict[str, Any]:
-    """List Nintendo Switch ROMs (.nsp/.xci/.nsz) and their Title IDs in games_dir."""
-    games = discover_games(games_dir)
-    return {"ok": True, "games_dir": games_dir, "count": len(games), "games": games}
+def eden_list_games(games_dir: str = "") -> dict[str, Any]:
+    """List Nintendo Switch ROMs (.nsp/.xci/.nsz) and their Title IDs in games_dir (or EDEN_GAMES_DIR)."""
+    target_dir = games_dir or DEFAULT_GAMES_DIR
+    if not target_dir:
+        return {
+            "ok": False,
+            "error": "No games_dir provided and EDEN_GAMES_DIR env var is not set.",
+        }
+    games = discover_games(target_dir)
+    return {"ok": True, "games_dir": target_dir, "count": len(games), "games": games}
 
 
 @mcp.tool()
@@ -34,7 +46,8 @@ def eden_launch(
     rom_path: str,
     mods: list[str] | None = None,
     title_id: str = "",
-    hidden: bool = True,
+    hidden: bool = DEFAULT_HIDDEN,
+    display: int = DEFAULT_DISPLAY,
     audio: bool = False,
     cpu_boost: bool = False,
     speed_limit: int = 100,
@@ -45,13 +58,14 @@ def eden_launch(
     wait_frames: int = 1,
     session_id: str = "default",
 ) -> dict[str, Any]:
-    """Launch any Switch ROM in eden-autotest.exe with isolated config/mods and silent hidden background rendering by default."""
+    """Launch any Switch ROM in eden-autotest.exe (muted by default; defaults to Monitor 1 unless EDEN_DEFAULT_DISPLAY/display or hidden=True is set)."""
     return manager.launch(
         rom_path,
         session_id=session_id,
         mods=mods,
         title_id=title_id,
         hidden=hidden,
+        display=display,
         audio=audio,
         cpu_boost=cpu_boost,
         speed_limit=speed_limit,

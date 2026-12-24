@@ -24,7 +24,7 @@ public:
     struct Config {
         std::string output_path;
         std::string ffmpeg_path;
-        std::string encoder{"h264_amf"};
+        std::string encoder{"auto"}; // "auto", "h264_amf", "h264_nvenc", "h264_qsv", "libx264"
         std::string mode{"realtime"}; // "realtime" (CFR wall-clock) or "native" (1:1)
         u32 width{DefaultCaptureWidth};
         u32 height{DefaultCaptureHeight};
@@ -41,6 +41,7 @@ public:
     VideoRecorder& operator=(const VideoRecorder&) = delete;
 
     bool IsActive() const;
+    static std::string DetectEncoder(const std::string& ffmpeg_path);
     bool Start(const Config& cfg, std::string& error_out);
     void PushFrame(const u8* bgra, u32 w, u32 h, u64 frame_idx, u64 ts_us);
     nlohmann::json Status() const;

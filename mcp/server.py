@@ -189,7 +189,7 @@ def eden_record_start(
     output_path: str,
     fps: int = 60,
     qp: int = 23,
-    encoder: str = "h264_amf",
+    encoder: str = "auto",
     mode: str = "realtime",
     duration_s: float = 0.0,
     width: int = 1280,
@@ -197,7 +197,7 @@ def eden_record_start(
     write_meta: bool = True,
     session_id: str = "default",
 ) -> dict[str, Any]:
-    """Start zero-stall native Vulkan -> ffmpeg video capture (works hidden/minimized/Win+L)."""
+    """Start zero-stall native Vulkan -> ffmpeg video capture (encoder='auto' picks AMF -> NVENC -> QSV -> libx264)."""
     sess = manager.get(session_id)
     payload: dict[str, Any] = {
         "output": output_path,

@@ -4,11 +4,13 @@
 #include "autotest_recorder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -36,6 +38,79 @@ bool VideoRecorder::IsActive() const {
     return active.load(std::memory_order_acquire);
 }
 
+std::string VideoRecorder::DetectEncoder(const std::string& ffmpeg_path) {
+    static std::mutex cache_mutex;
+    static std::unordered_map<std::string, std::string> cache;
+    {
+        std::scoped_lock lk{cache_mutex};
+        if (const auto it = cache.find(ffmpeg_path); it != cache.end()) {
+            return it->second;
+        }
+    }
+
+    std::string chosen = "libx264";
+#ifdef _WIN32
+    static constexpr std::array<const char*, 4> kCandidates = {
+        "h264_amf",
+        "h264_nvenc",
+        "h264_qsv",
+        "libx264",
+    };
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE h_nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    for (const char* enc : kCandidates) {
+        const std::string cmd_utf8 = fmt::format(
+            "\"{}\" -v error -f lavfi -i color=c=black:s=256x256:d=0.04 "
+            "-frames:v 1 -c:v {} -f null -",
+            ffmpeg_path, enc);
+        std::wstring cmd_w = Common::UTF8ToUTF16W(cmd_utf8);
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = nullptr;
+        si.hStdOutput = h_nul != INVALID_HANDLE_VALUE ? h_nul : nullptr;
+        si.hStdError = h_nul != INVALID_HANDLE_VALUE ? h_nul : nullptr;
+
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd_w.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                            nullptr, nullptr, &si, &pi)) {
+            continue;
+        }
+        CloseHandle(pi.hThread);
+        const DWORD wait_rc = WaitForSingleObject(pi.hProcess, 5000);
+        DWORD exit_code = 1;
+        if (wait_rc == WAIT_TIMEOUT) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 1000);
+        } else {
+            GetExitCodeProcess(pi.hProcess, &exit_code);
+        }
+        CloseHandle(pi.hProcess);
+
+        if (exit_code == 0) {
+            chosen = enc;
+            break;
+        }
+    }
+
+    if (h_nul != INVALID_HANDLE_VALUE) {
+        CloseHandle(h_nul);
+    }
+#endif
+
+    {
+        std::scoped_lock lk{cache_mutex};
+        cache[ffmpeg_path] = chosen;
+    }
+    return chosen;
+}
+
 bool VideoRecorder::Start(const Config& cfg, std::string& error_out) {
     if (active.load(std::memory_order_acquire)) {
         error_out = "Recording already in progress";
@@ -53,6 +128,9 @@ bool VideoRecorder::Start(const Config& cfg, std::string& error_out) {
         } else {
             config.ffmpeg_path = "ffmpeg";
         }
+    }
+    if (config.encoder.empty() || config.encoder == "auto") {
+        config.encoder = DetectEncoder(config.ffmpeg_path);
     }
 
     std::error_code ec;
@@ -248,11 +326,16 @@ bool VideoRecorder::SpawnFfmpeg(std::string& error_out) {
                                &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
     std::string enc_args;
-    if (config.encoder == "libx264") {
-        enc_args = fmt::format("-c:v libx264 -preset veryfast -crf {} -pix_fmt yuv420p", config.qp);
-    } else {
+    if (config.encoder == "h264_amf") {
         enc_args = fmt::format("-c:v h264_amf -rc cqp -qp_i {} -qp_p {} -pix_fmt yuv420p",
                                config.qp, config.qp);
+    } else if (config.encoder == "h264_nvenc") {
+        enc_args = fmt::format("-c:v h264_nvenc -preset p4 -rc constqp -qp {} -pix_fmt yuv420p",
+                               config.qp);
+    } else if (config.encoder == "h264_qsv") {
+        enc_args = fmt::format("-c:v h264_qsv -global_quality {} -pix_fmt nv12", config.qp);
+    } else {
+        enc_args = fmt::format("-c:v libx264 -preset veryfast -crf {} -pix_fmt yuv420p", config.qp);
     }
 
     const std::string cmd_utf8 = fmt::format(

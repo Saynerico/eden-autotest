@@ -378,7 +378,7 @@ struct AutotestServer::Impl {
             VideoRecorder::Config cfg;
             cfg.output_path = body.value("output", std::string{});
             cfg.ffmpeg_path = body.value("ffmpeg", std::string{});
-            cfg.encoder = body.value("encoder", std::string{"h264_amf"});
+            cfg.encoder = body.value("encoder", std::string{"auto"});
             cfg.mode = body.value("mode", std::string{"realtime"});
             cfg.width = std::clamp<u32>(body.value("width", DefaultCaptureWidth), 64, 3840);
             cfg.height = std::clamp<u32>(body.value("height", DefaultCaptureHeight), 64, 2160);

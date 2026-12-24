@@ -1,0 +1,9 @@
+[project]
+name = "eden-autotest-mcp"
+version = "0.1.0"
+description = "Background MCP server for driving Eden emulator (eden-autotest.exe) across any Switch game"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.2.0",
+    "httpx>=0.27.0",
+]

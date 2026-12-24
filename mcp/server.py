@@ -1,0 +1,235 @@
+"""Global multi-game MCP server for driving Eden (eden-autotest.exe) in the background."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.types import ImageContent, TextContent
+
+from session import DEFAULT_FFMPEG_EXE, SessionManager
+from staging import discover_games, save_snapshot_op
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+mcp = MCPServer("eden-autotest")
+manager = SessionManager()
+
+
+@mcp.tool()
+def eden_list_games(games_dir: str = r"E:\Games\Emulated\Switch\Games") -> dict[str, Any]:
+    """List Nintendo Switch ROMs (.nsp/.xci/.nsz) and their Title IDs in games_dir."""
+    games = discover_games(games_dir)
+    return {"ok": True, "games_dir": games_dir, "count": len(games), "games": games}
+
+
+@mcp.tool()
+def eden_launch(
+    rom_path: str,
+    mods: list[str] | None = None,
+    title_id: str = "",
+    hidden: bool = True,
+    audio: bool = False,
+    cpu_boost: bool = False,
+    speed_limit: int = 100,
+    docked: bool = True,
+    save_snapshot: str = "",
+    snapshot_dir: str = "",
+    user_profile: str = "",
+    wait_frames: int = 1,
+    session_id: str = "default",
+) -> dict[str, Any]:
+    """Launch any Switch ROM in eden-autotest.exe with isolated config/mods and silent hidden background rendering by default."""
+    return manager.launch(
+        rom_path,
+        session_id=session_id,
+        mods=mods,
+        title_id=title_id,
+        hidden=hidden,
+        audio=audio,
+        cpu_boost=cpu_boost,
+        speed_limit=speed_limit,
+        docked=docked,
+        save_snapshot=save_snapshot,
+        snapshot_dir=snapshot_dir,
+        user_profile=user_profile,
+        wait_frames=wait_frames,
+    )
+
+
+@mcp.tool()
+def eden_status(frames: int = 60, session_id: str = "default") -> dict[str, Any]:
+    """Get live emulator status, FPS, paused/visible state, and recent frametime percentiles."""
+    sess = manager.get(session_id)
+    data = sess.client.status(frames=frames)
+    data["session_id"] = session_id
+    data["staged_mods"] = sess.staged_mods
+    return data
+
+
+@mcp.tool(structured_output=False)
+def eden_screenshot(
+    output_path: str = "",
+    width: int = 1280,
+    height: int = 720,
+    session_id: str = "default",
+) -> list[TextContent | ImageContent]:
+    """Capture a native Vulkan framebuffer PNG (works hidden, minimized, behind windows, and under Win+L)."""
+    sess = manager.get(session_id)
+    png_bytes, meta = sess.client.screenshot(width=width, height=height, fmt="png")
+
+    if output_path:
+        out_p = Path(output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        tmp_dir = Path(tempfile.gettempdir()) / "eden_autotest_shots"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        out_p = tmp_dir / f"{session_id}_f{meta['frame_index']}.png"
+
+    out_p.write_bytes(png_bytes)
+    info = {
+        "ok": True,
+        "path": str(out_p),
+        "bytes": len(png_bytes),
+        **meta,
+    }
+    return [
+        TextContent(type="text", text=json.dumps(info)),
+        Image(data=png_bytes, format="png").to_image_content(),
+    ]
+
+
+@mcp.tool()
+def eden_input(
+    tap: list[str] | None = None,
+    buttons: dict[str, bool] | None = None,
+    left_stick: list[float] | None = None,
+    right_stick: list[float] | None = None,
+    motion: dict[str, Any] | None = None,
+    hold_ms: int = 0,
+    wait_ms: int = 0,
+    sequence: list[dict[str, Any]] | None = None,
+    reset: bool = False,
+    player: int = 0,
+    session_id: str = "default",
+) -> dict[str, Any]:
+    """Send background Pro Controller input directly into Eden's VirtualGamepad (zero OS focus or SendInput)."""
+    sess = manager.get(session_id)
+    payload: dict[str, Any] = {"player": player}
+    if sequence is not None:
+        payload["sequence"] = sequence
+    else:
+        if reset:
+            payload["reset"] = True
+        if tap is not None:
+            payload["tap"] = tap
+        if buttons is not None:
+            payload["buttons"] = buttons
+        if left_stick is not None:
+            payload["left_stick"] = left_stick
+        if right_stick is not None:
+            payload["right_stick"] = right_stick
+        if motion is not None:
+            payload["motion"] = motion
+        if hold_ms > 0:
+            payload["hold_ms"] = hold_ms
+        if wait_ms > 0:
+            payload["wait_ms"] = wait_ms
+    return sess.client.send_input(payload)
+
+
+@mcp.tool()
+def eden_pause(session_id: str = "default") -> dict[str, Any]:
+    """Pause emulation cleanly (caches latest screenshot before pausing)."""
+    return manager.get(session_id).client.pause()
+
+
+@mcp.tool()
+def eden_resume(session_id: str = "default") -> dict[str, Any]:
+    """Resume emulation after pause."""
+    return manager.get(session_id).client.resume()
+
+
+@mcp.tool()
+def eden_step_frames(
+    frames: int = 1, timeout_ms: int = 5000, session_id: str = "default"
+) -> dict[str, Any]:
+    """Advance emulation by exactly N rendered frames and re-pause."""
+    return manager.get(session_id).client.step_frames(frames=frames, timeout_ms=timeout_ms)
+
+
+@mcp.tool()
+def eden_window(visible: bool, session_id: str = "default") -> dict[str, Any]:
+    """Show or hide the Eden SDL window on demand without restarting emulation."""
+    return manager.get(session_id).client.set_window(visible=visible)
+
+
+@mcp.tool()
+def eden_record_start(
+    output_path: str,
+    fps: int = 60,
+    qp: int = 23,
+    encoder: str = "h264_amf",
+    mode: str = "realtime",
+    duration_s: float = 0.0,
+    width: int = 1280,
+    height: int = 720,
+    write_meta: bool = True,
+    session_id: str = "default",
+) -> dict[str, Any]:
+    """Start zero-stall native Vulkan -> ffmpeg video capture (works hidden/minimized/Win+L)."""
+    sess = manager.get(session_id)
+    payload: dict[str, Any] = {
+        "output": output_path,
+        "fps": fps,
+        "qp": qp,
+        "encoder": encoder,
+        "mode": mode,
+        "duration_s": duration_s,
+        "width": width,
+        "height": height,
+        "write_meta": write_meta,
+    }
+    if os.path.isfile(DEFAULT_FFMPEG_EXE):
+        payload["ffmpeg"] = DEFAULT_FFMPEG_EXE
+    return sess.client.record_start(payload)
+
+
+@mcp.tool()
+def eden_record_stop(session_id: str = "default") -> dict[str, Any]:
+    """Stop active video capture, finalize the MP4, and return exact engine frametime stats."""
+    return manager.get(session_id).client.record_stop()
+
+
+@mcp.tool()
+def eden_save_snapshot(
+    action: str,
+    title_id: str,
+    snapshot_dir: str,
+    snapshot_name: str = "",
+    user_profile: str = "",
+) -> dict[str, Any]:
+    """Manage MD5-verified Switch NAND save snapshots ('list', 'backup', 'restore') for any Title ID."""
+    return save_snapshot_op(
+        action=action,
+        title_id=title_id,
+        snapshot_dir=snapshot_dir,
+        snapshot_name=snapshot_name,
+        user_profile=user_profile,
+    )
+
+
+@mcp.tool()
+def eden_stop(session_id: str = "default") -> dict[str, Any]:
+    """Cleanly shut down eden-autotest.exe (finalizing any recording) and remove temp staging files."""
+    return manager.stop(session_id)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

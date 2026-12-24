@@ -50,6 +50,8 @@ DEFAULT_AUTO_PAUSE = os.environ.get("EDEN_DEFAULT_AUTO_PAUSE", "true").lower() i
 DEFAULT_ENCODER = os.environ.get("EDEN_DEFAULT_ENCODER", "auto").strip() or "auto"
 DEFAULT_QP = int(os.environ.get("EDEN_DEFAULT_QP", "23"))
 DEFAULT_FPS = int(os.environ.get("EDEN_DEFAULT_FPS", "60"))
+DEFAULT_VLM_URL = os.environ.get("EDEN_VLM_URL", "http://127.0.0.1:8085/v1").strip()
+DEFAULT_VLM_MODEL = os.environ.get("EDEN_VLM_MODEL", "").strip()
 
 
 def _find_free_port(start: int = 18900, end: int = 18999) -> int:

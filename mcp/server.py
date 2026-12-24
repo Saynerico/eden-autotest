@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ImageContent, TextContent
+
+_PLAYER_DIR = Path(__file__).resolve().parent.parent / "player"
+if str(_PLAYER_DIR) not in sys.path:
+    sys.path.insert(0, str(_PLAYER_DIR))
 
 from session import (
     DEFAULT_AUDIO,
@@ -22,10 +27,13 @@ from session import (
     DEFAULT_GAMES_DIR,
     DEFAULT_HIDDEN,
     DEFAULT_QP,
+    DEFAULT_VLM_MODEL,
+    DEFAULT_VLM_URL,
     SessionManager,
 )
 from staging import discover_games, save_snapshot_op
 from video import extract_frames
+from vlm_player import run_vlm_autopilot
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -325,6 +333,47 @@ def eden_save_snapshot(
         snapshot_name=snapshot_name,
         user_profile=user_profile,
     )
+
+
+@mcp.tool()
+def eden_autopilot(
+    goal: str,
+    duration_s: float = 15.0,
+    record_path: str = "",
+    vlm_url: str = "",
+    model: str = "",
+    width: int = 640,
+    height: int = 360,
+    fast: bool = True,
+    temperature: float = 0.35,
+    step_interval_ms: int = 0,
+    session_id: str = "default",
+) -> dict[str, Any]:
+    """Hand live real-time gameplay to a local OpenAI-compatible VLM (640x360 fast mode by default; pass 896x504/fast=False for small-text RPG menus)."""
+    sess = manager.get(session_id)
+    prev_paused = sess.is_paused
+    sess.is_paused = False
+    res = run_vlm_autopilot(
+        sess.client.base_url,
+        goal,
+        duration_s=duration_s,
+        vlm_url=vlm_url or DEFAULT_VLM_URL,
+        model=model or DEFAULT_VLM_MODEL,
+        width=width,
+        height=height,
+        fast=fast,
+        temperature=temperature,
+        step_interval_ms=step_interval_ms,
+        record_path=record_path,
+        record_fps=DEFAULT_FPS,
+        record_qp=DEFAULT_QP,
+        record_encoder=DEFAULT_ENCODER,
+        ffmpeg_path=DEFAULT_FFMPEG_EXE if os.path.isfile(DEFAULT_FFMPEG_EXE) else "",
+    )
+    if sess.auto_pause or prev_paused:
+        sess.client.pause()
+        sess.is_paused = True
+    return res
 
 
 @mcp.tool()

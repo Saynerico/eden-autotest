@@ -9,7 +9,8 @@ Lets scripts or AI agents launch games, send controller input, take screenshots,
 - `bridge/` — Standalone C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_server.*`) using Eden's bundled `cpp-httplib`, `nlohmann/json`, `stb_image_write`, and `InputCommon::VirtualGamepad`.
 - `patches/` — Minimal tracked hooks against Eden (`eden-v0.2.1-hooks.patch`) enabling offscreen Vulkan screenshots/streaming when hidden, `--autotest-port`, `--hidden`, and 0% muted null audio by default (`--audio` to opt in).
 - `build.ps1` — Clones Eden `v0.2.1` (if absent), applies the hook patch, syncs `bridge/`, builds headless SDL CLI (`yuzu-cmd`) with VS 2022 + Ninja, and installs `eden-autotest.exe` to `./dist` (or `-InstallDir <path>`).
-- `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `video.py`, `server.py`) with isolated config/mod staging, MD5-verified NAND save snapshots, and `eden_extract_frames` PNG/contact-sheet fallback for image-only LLMs.
+- `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `video.py`, `server.py`) with isolated config/mod staging, MD5-verified NAND save snapshots, `eden_extract_frames` image-only fallback, and `eden_autopilot` handoff to a local VLM.
+- `player/` — Standalone real-time local VLM player loop (`vlm_player.py`) that talks directly to any OpenAI-compatible VLM server (`llama-server`, LM Studio, Ollama) and drives `eden-autotest.exe` continuously without pausing.
 
 ## Building
 
@@ -76,3 +77,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 - `EDEN_DEFAULT_AUTO_PAUSE` — auto-pause on `eden_screenshot` and resume/re-pause around `eden_input` so the game freezes while an LLM thinks (`true`/`false`, default `true`; set `false` or pass `auto_pause=False` / `pause=False` for continuous live play with fast local LLMs).
 - `EDEN_DEFAULT_ENCODER` — force video encoder (`auto`, `h264_amf`, `h264_nvenc`, `h264_qsv`, `libx264`; default `auto`).
 - `EDEN_DEFAULT_QP` / `EDEN_DEFAULT_FPS` — default recording quality and container FPS (defaults `23` and `60`).
+- `EDEN_VLM_URL` / `EDEN_VLM_MODEL` — local OpenAI-compatible VLM endpoint used by `eden_autopilot` and `player/vlm_player.py` (default `http://127.0.0.1:8085/v1`).

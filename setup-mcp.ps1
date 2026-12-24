@@ -10,7 +10,8 @@ param(
     [switch]$DisableAutoPause,
     [string]$DefaultEncoder = "auto",
     [int]$DefaultQp = 23,
-    [int]$DefaultFps = 60
+    [int]$DefaultFps = 60,
+    [string]$VlmUrl = "http://127.0.0.1:8085/v1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,8 +59,9 @@ $EnvBlock = [ordered]@{
     EDEN_DEFAULT_AUDIO      = if ($DefaultAudio) { "true" } else { "false" }
     EDEN_DEFAULT_AUTO_PAUSE = if ($DisableAutoPause) { "false" } else { "true" }
     EDEN_DEFAULT_ENCODER    = $DefaultEncoder
-    EDEN_DEFAULT_QP      = "$DefaultQp"
-    EDEN_DEFAULT_FPS     = "$DefaultFps"
+    EDEN_DEFAULT_QP         = "$DefaultQp"
+    EDEN_DEFAULT_FPS        = "$DefaultFps"
+    EDEN_VLM_URL            = $VlmUrl
 }
 if ($GamesDir) {
     $EnvBlock["EDEN_GAMES_DIR"] = $GamesDir

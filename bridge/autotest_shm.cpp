@@ -13,7 +13,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include "common/string_util.h"
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -134,7 +133,7 @@ bool SharedFrameBuffer::Start(const Config& cfg, std::string& error_out) {
 
 #ifdef _WIN32
     writer_pid = static_cast<u32>(GetCurrentProcessId());
-    const std::wstring wname = Common::UTF8ToUTF16W(config.name);
+    const std::wstring wname = Utf8ToWide(config.name);
     const DWORD size_high = static_cast<DWORD>((static_cast<u64>(total_bytes) >> 32) & 0xFFFFFFFFULL);
     const DWORD size_low = static_cast<DWORD>(static_cast<u64>(total_bytes) & 0xFFFFFFFFULL);
 

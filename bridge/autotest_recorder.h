@@ -11,10 +11,7 @@
 #include <thread>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
 #include "autotest_types.h"
-#include "common/common_types.h"
 
 namespace Autotest {
 

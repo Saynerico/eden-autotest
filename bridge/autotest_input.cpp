@@ -6,12 +6,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <format>
 #include <optional>
 #include <thread>
 #include <unordered_map>
 #include <vector>
-
-#include <fmt/format.h>
 
 #include "input_common/drivers/virtual_gamepad.h"
 #include "input_common/main.h"
@@ -120,7 +119,7 @@ bool ApplySingleAction(InputCommon::InputSubsystem& input_subsystem, const json&
             }
             const auto btn = ParseButtonName(item.get<std::string>());
             if (!btn.has_value()) {
-                error_out = fmt::format("Unknown button '{}'", item.get<std::string>());
+                error_out = std::format("Unknown button '{}'", item.get<std::string>());
                 return false;
             }
             pad->SetButtonState(player, *btn, true);
@@ -137,7 +136,7 @@ bool ApplySingleAction(InputCommon::InputSubsystem& input_subsystem, const json&
         for (const auto& [name, val] : action["buttons"].items()) {
             const auto btn = ParseButtonName(name);
             if (!btn.has_value()) {
-                error_out = fmt::format("Unknown button '{}'", name);
+                error_out = std::format("Unknown button '{}'", name);
                 return false;
             }
             const bool pressed = val.get<bool>();
@@ -270,7 +269,7 @@ bool InputChunkPlayer::SubmitChunk(const nlohmann::json& body, nlohmann::json& r
                 }
                 const auto parsed = ParseButtonName(b.get<std::string>());
                 if (!parsed.has_value()) {
-                    error_out = fmt::format("Unknown button '{}'", b.get<std::string>());
+                    error_out = std::format("Unknown button '{}'", b.get<std::string>());
                     return false;
                 }
                 s.button_bits |= ButtonBit(*parsed);

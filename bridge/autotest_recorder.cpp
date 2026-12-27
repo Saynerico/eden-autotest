@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <unordered_map>
 
@@ -21,10 +22,6 @@
 #endif
 #include <windows.h>
 #endif
-
-#include <fmt/format.h>
-
-#include "common/string_util.h"
 
 namespace Autotest {
 
@@ -64,11 +61,11 @@ std::string VideoRecorder::DetectEncoder(const std::string& ffmpeg_path) {
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 
     for (const char* enc : kCandidates) {
-        const std::string cmd_utf8 = fmt::format(
+        const std::string cmd_utf8 = std::format(
             "\"{}\" -v error -f lavfi -i color=c=black:s=256x256:d=0.04 "
             "-frames:v 1 -c:v {} -f null -",
             ffmpeg_path, enc);
-        std::wstring cmd_w = Common::UTF8ToUTF16W(cmd_utf8);
+        std::wstring cmd_w = Utf8ToWide(cmd_utf8);
 
         STARTUPINFOW si{};
         si.cb = sizeof(si);
@@ -134,7 +131,7 @@ bool VideoRecorder::Start(const Config& cfg, std::string& error_out) {
     }
 
     std::error_code ec;
-    const std::filesystem::path out_p = Common::UTF8ToUTF16W(config.output_path);
+    const std::filesystem::path out_p = Utf8ToWide(config.output_path);
     if (out_p.has_parent_path()) {
         std::filesystem::create_directories(out_p.parent_path(), ec);
     }
@@ -243,14 +240,14 @@ nlohmann::json VideoRecorder::Stop() {
     const int ffmpeg_exit = CloseFfmpeg();
     std::string ffmpeg_stderr;
 
-    if (ffmpeg_exit != 0 && std::filesystem::exists(Common::UTF8ToUTF16W(ffmpeg_log_path))) {
-        std::ifstream log_in(Common::UTF8ToUTF16W(ffmpeg_log_path));
+    if (ffmpeg_exit != 0 && std::filesystem::exists(std::filesystem::path(Utf8ToWide(ffmpeg_log_path)))) {
+        std::ifstream log_in(std::filesystem::path(Utf8ToWide(ffmpeg_log_path)));
         std::string all((std::istreambuf_iterator<char>(log_in)),
                         std::istreambuf_iterator<char>());
         ffmpeg_stderr = all.size() > 1500 ? all.substr(all.size() - 1500) : std::move(all);
     } else {
         std::error_code ec;
-        std::filesystem::remove(Common::UTF8ToUTF16W(ffmpeg_log_path), ec);
+        std::filesystem::remove(Utf8ToWide(ffmpeg_log_path), ec);
     }
 
     std::vector<double> deltas_ms;
@@ -263,7 +260,7 @@ nlohmann::json VideoRecorder::Stop() {
     u64 file_bytes = 0;
     {
         std::error_code ec;
-        const auto out_p = Common::UTF8ToUTF16W(config.output_path);
+        const auto out_p = Utf8ToWide(config.output_path);
         if (std::filesystem::exists(out_p, ec)) {
             file_bytes = static_cast<u64>(std::filesystem::file_size(out_p, ec));
         }
@@ -296,7 +293,7 @@ nlohmann::json VideoRecorder::Stop() {
     if (config.write_meta && ffmpeg_exit == 0) {
         json meta = summary;
         meta["frametimes_ms"] = deltas_ms;
-        std::ofstream meta_out(Common::UTF8ToUTF16W(config.output_path + ".meta.json"));
+        std::ofstream meta_out(std::filesystem::path(Utf8ToWide(config.output_path + ".meta.json")));
         if (meta_out) {
             meta_out << meta.dump(2);
         }
@@ -316,35 +313,35 @@ bool VideoRecorder::SpawnFfmpeg(std::string& error_out) {
     HANDLE h_pipe_read = INVALID_HANDLE_VALUE;
     HANDLE h_pipe_write = INVALID_HANDLE_VALUE;
     if (!CreatePipe(&h_pipe_read, &h_pipe_write, &sa, 4 * 1024 * 1024)) {
-        error_out = fmt::format("CreatePipe failed (err={})", GetLastError());
+        error_out = std::format("CreatePipe failed (err={})", GetLastError());
         return false;
     }
     SetHandleInformation(h_pipe_write, HANDLE_FLAG_INHERIT, 0);
 
-    const std::wstring w_log = Common::UTF8ToUTF16W(ffmpeg_log_path);
+    const std::wstring w_log = Utf8ToWide(ffmpeg_log_path);
     HANDLE h_log = CreateFileW(w_log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
     std::string enc_args;
     if (config.encoder == "h264_amf") {
-        enc_args = fmt::format("-c:v h264_amf -rc cqp -qp_i {} -qp_p {} -pix_fmt yuv420p",
+        enc_args = std::format("-c:v h264_amf -rc cqp -qp_i {} -qp_p {} -pix_fmt yuv420p",
                                config.qp, config.qp);
     } else if (config.encoder == "h264_nvenc") {
-        enc_args = fmt::format("-c:v h264_nvenc -preset p4 -rc constqp -qp {} -pix_fmt yuv420p",
+        enc_args = std::format("-c:v h264_nvenc -preset p4 -rc constqp -qp {} -pix_fmt yuv420p",
                                config.qp);
     } else if (config.encoder == "h264_qsv") {
-        enc_args = fmt::format("-c:v h264_qsv -global_quality {} -pix_fmt nv12", config.qp);
+        enc_args = std::format("-c:v h264_qsv -global_quality {} -pix_fmt nv12", config.qp);
     } else {
-        enc_args = fmt::format("-c:v libx264 -preset veryfast -crf {} -pix_fmt yuv420p", config.qp);
+        enc_args = std::format("-c:v libx264 -preset veryfast -crf {} -pix_fmt yuv420p", config.qp);
     }
 
-    const std::string cmd_utf8 = fmt::format(
+    const std::string cmd_utf8 = std::format(
         "\"{}\" -y -hide_banner -loglevel warning "
         "-f rawvideo -pix_fmt bgra -s {}x{} -r {} -i pipe:0 "
         "{} -movflags +faststart \"{}\"",
         config.ffmpeg_path, config.width, config.height, config.fps, enc_args, config.output_path);
 
-    std::wstring cmd_w = Common::UTF8ToUTF16W(cmd_utf8);
+    std::wstring cmd_w = Utf8ToWide(cmd_utf8);
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -360,7 +357,7 @@ bool VideoRecorder::SpawnFfmpeg(std::string& error_out) {
     CloseHandle(h_pipe_read);
 
     if (!ok) {
-        error_out = fmt::format("CreateProcessW(ffmpeg) failed (err={})", GetLastError());
+        error_out = std::format("CreateProcessW(ffmpeg) failed (err={})", GetLastError());
         CloseHandle(h_pipe_write);
         if (h_log != INVALID_HANDLE_VALUE) {
             CloseHandle(h_log);

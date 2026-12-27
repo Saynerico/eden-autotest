@@ -1,6 +1,8 @@
 # Build artifacts, upstream Eden clone, and portable tools (fetched by build.ps1)
 eden-src/
+eden-src-nightly/
 build/
+build-nightly/
 dist/
 tools/
 cpm-cache/

@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "common/common_types.h"
+#include "autotest_types.h"
 
 namespace Core {
 class System;
@@ -23,14 +23,24 @@ namespace InputCommon {
 class InputSubsystem;
 }
 
+#ifdef EDEN_AUTOTEST_SDL3
+class EmuWindow_SDL3;
+#else
 class EmuWindow_SDL2;
+#endif
 
 namespace Autotest {
+
+#ifdef EDEN_AUTOTEST_SDL3
+using AutotestEmuWindow = EmuWindow_SDL3;
+#else
+using AutotestEmuWindow = EmuWindow_SDL2;
+#endif
 
 class AutotestServer {
 public:
     AutotestServer(Core::System& system, InputCommon::InputSubsystem& input_subsystem,
-                   EmuWindow_SDL2& emu_window, u16 port, std::string host = "127.0.0.1");
+                   AutotestEmuWindow& emu_window, u16 port, std::string host = "127.0.0.1");
     ~AutotestServer();
 
     AutotestServer(const AutotestServer&) = delete;

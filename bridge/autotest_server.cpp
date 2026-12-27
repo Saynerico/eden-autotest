@@ -1,30 +1,67 @@
 // SPDX-FileCopyrightText: Copyright 2026 eden-autotest contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunknown-pragmas"
+#pragma clang diagnostic ignored "-Wtautological-type-limit-compare"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#include "vendor/httplib.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 #include "autotest_server.h"
 
 #include <algorithm>
 #include <chrono>
-
-#include <fmt/format.h>
-#include <nlohmann/json.hpp>
+#include <format>
 
 #include "autotest_input.h"
 #include "autotest_recorder.h"
 #include "autotest_shm.h"
 #include "autotest_types.h"
-#include "common/httplib.h"
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+#pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4505 4996)
+#endif
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "vendor/stb_image_write.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
 #include "common/logging.h"
-#include "common/stb.h"
 #include "core/core.h"
-#include "core/frontend/framebuffer_layout.h"
 #include "input_common/main.h"
 #include "video_core/renderer_base.h"
+#ifdef EDEN_AUTOTEST_SDL3
+#include "yuzu_cmd/emu_window/emu_window_sdl3.h"
+#else
+#include "core/frontend/framebuffer_layout.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl2.h"
+#endif
 
 namespace Autotest {
 
 namespace {
+
+inline void SendJson(httplib::Response& res, const json& body, int status = 200) {
+    res.status = status;
+    res.set_content(body.dump(), "application/json");
+}
 
 void PngWriteCallback(void* context, void* data, int size) {
     auto* out = static_cast<std::string*>(context);
@@ -52,7 +89,7 @@ std::string EncodeBgraToPng(const std::vector<u8>& bgra, u32 width, u32 height) 
 struct AutotestServer::Impl {
     Core::System& system;
     InputCommon::InputSubsystem& input_subsystem;
-    EmuWindow_SDL2& emu_window;
+    AutotestEmuWindow& emu_window;
     std::string host;
     u16 port;
 
@@ -118,7 +155,7 @@ struct AutotestServer::Impl {
     }
 
     Impl(Core::System& system_, InputCommon::InputSubsystem& input_subsystem_,
-         EmuWindow_SDL2& emu_window_, u16 port_, std::string host_)
+         AutotestEmuWindow& emu_window_, u16 port_, std::string host_)
         : system{system_}, input_subsystem{input_subsystem_}, emu_window{emu_window_},
           host{std::move(host_)}, port{port_}, chunk_player{input_subsystem_} {}
 
@@ -231,8 +268,12 @@ struct AutotestServer::Impl {
         }
         json j{
             {"ok", true},
+#ifdef EDEN_AUTOTEST_SDL3
+            {"version", "eden-autotest-nightly"},
+#else
             {"version", "eden-autotest-0.2.1"},
-            {"title_id", fmt::format("{:016X}", tid)},
+#endif
+            {"title_id", std::format("{:016X}", tid)},
             {"paused", system.IsPaused()},
             {"visible", emu_window.IsShown()},
             {"frame_count", frame_count.load(std::memory_order_acquire)},
@@ -515,9 +556,9 @@ struct AutotestServer::Impl {
             cfg.name = body.value("name", std::string{});
             if (cfg.name.empty()) {
 #ifdef _WIN32
-                cfg.name = fmt::format("Local\\eden-autotest-frame-{}", port);
+                cfg.name = std::format("Local\\eden-autotest-frame-{}", port);
 #else
-                cfg.name = fmt::format("/eden-autotest-frame-{}", port);
+                cfg.name = std::format("/eden-autotest-frame-{}", port);
 #endif
             }
 
@@ -576,7 +617,7 @@ struct AutotestServer::Impl {
 };
 
 AutotestServer::AutotestServer(Core::System& system, InputCommon::InputSubsystem& input_subsystem,
-                               EmuWindow_SDL2& emu_window, u16 port, std::string host)
+                               AutotestEmuWindow& emu_window, u16 port, std::string host)
     : impl{std::make_unique<Impl>(system, input_subsystem, emu_window, port, std::move(host))} {}
 
 AutotestServer::~AutotestServer() {

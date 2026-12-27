@@ -6,29 +6,47 @@ Lets scripts or AI agents launch games, send controller input, take screenshots,
 
 ## Layout
 
-- `bridge/` — Standalone C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_shm.*`, `autotest_server.*`) using Eden's bundled `cpp-httplib`, `nlohmann/json`, `stb_image_write`, and `InputCommon::VirtualGamepad`.
-- `patches/` — Minimal tracked hooks against Eden (`eden-v0.2.1-hooks.patch`) enabling offscreen Vulkan screenshots/streaming when hidden, `--autotest-port`, `--display`, `--hidden`, and 0% muted audio by default (`--audio` to opt in).
-- `build.ps1` — Clones Eden `v0.2.1` (if absent), applies the hook patch, syncs `bridge/`, builds headless SDL CLI (`yuzu-cmd`) with VS 2022 + Ninja, and installs `eden-autotest.exe` to `./dist` (or `-InstallDir <path>`).
+- `bridge/` — Standalone, self-contained C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_shm.*`, `autotest_server.*`) with vendored single-header `httplib.h`, `json.hpp`, and `stb_image_write.h` (`bridge/vendor/`) and `InputCommon::VirtualGamepad`. Compiles cleanly against both stable Eden (SDL2) and nightly Eden (SDL3).
+- `patches/` — Minimal tracked hooks against Eden:
+  - `eden-v0.2.1-hooks.patch` *(default — stable release)*
+  - `eden-8aeb5cdd3d-hooks.patch` *(experimental `-Nightly` opt-in)*
+- `build.ps1` — Clones Eden (`v0.2.1` stable by default, or pinned nightly `8aeb5cdd3d` with `-Nightly`), applies the matching hook patch, syncs `bridge/`, builds headless CLI (`yuzu-cmd`) with Ninja, and installs `eden-autotest.exe` to `./dist` (or `-InstallDir <path>`).
 - `mcp/` — Global multi-game Python MCP server (`client.py`, `staging.py`, `session.py`, `video.py`, `server.py`) with isolated config/mod staging, MD5-verified NAND save snapshots, `eden_extract_frames` image-only fallback, and `eden_autopilot` handoff to a local VLM.
 - `player/` — Standalone real-time local VLM player loop (`vlm_player.py`) and zero-dependency shared-memory frame reader (`shm_reader.py`).
 
 ## Building
 
+### Stable Eden (Default — Recommended)
+
+Builds against the official **`v0.2.1`** release using Visual Studio 2022 Build Tools (x64), CMake, Ninja, and Git (`glslang` is fetched automatically into `tools/glslang/`):
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Optional flags: `-InstallDir <path>` (default `./dist`), `-EdenTag <tag>` (default `v0.2.1`), `-Clean`.
+### Nightly Eden (Experimental Opt-In)
 
-Requires Visual Studio 2022 Build Tools (x64), CMake, Ninja, and Git. `build.ps1` fetches portable Khronos `glslang` into `tools/glslang/` automatically — no system-wide Vulkan SDK install is required.
+> **Warning:** Nightly Eden builds change frequently (compiler toolchains, C++20 modules, SDL3, and internal APIs). `-Nightly` is pinned to a tested nightly commit (`8aeb5cdd3d`) and **may break or fail to patch/compile on newer nightly commits** until hooks are updated. Use the default stable build unless you specifically need nightly fixes.
 
-## Upgrading to a newer Eden tag (e.g. `v0.2.2`)
+Builds against the pinned nightly commit (`8aeb5cdd3d`) in a separate `eden-src-nightly/` + `build-nightly/` directory using portable `llvm-mingw` (auto-fetched into `tools/llvm/`, no Visual Studio required):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -EdenTag v0.2.2 -Upgrade
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Nightly
 ```
 
-This fetches the new tag, rebases the local `autotest` branch onto it, exports `patches/eden-v0.2.2-hooks.patch`, and rebuilds.
+Optional flags for either mode: `-InstallDir <path>` (default `./dist`), `-EdenTag <tag-or-commit>`, `-Arch <cpu>` (nightly only, default `x86-64-v3`, e.g. `znver4`), `-Clean`.
+
+## Upgrading to a newer Eden release or nightly commit
+
+```powershell
+# Stable release tag (e.g. future v0.3.0):
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -EdenTag v0.3.0 -Upgrade
+
+# Nightly commit (experimental):
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Nightly -EdenTag <commit-sha> -Upgrade
+```
+
+This fetches the new ref, rebases the local `autotest` branch onto it, exports `patches/eden-<ref>-hooks.patch`, and rebuilds.
 
 ## MCP Server Setup
 

@@ -6,15 +6,28 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <string>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
-#include "common/common_types.h"
-#include "common/httplib.h"
+#include "vendor/json.hpp"
 
 namespace Autotest {
 
+using u8 = std::uint8_t;
+using u16 = std::uint16_t;
+using u32 = std::uint32_t;
+using u64 = std::uint64_t;
 using json = nlohmann::json;
 
 constexpr u32 DefaultCaptureWidth = 1280;
@@ -27,10 +40,22 @@ inline u64 NowMicros() {
         duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
-inline void SendJson(httplib::Response& res, const json& body, int status = 200) {
-    res.status = status;
-    res.set_content(body.dump(), "application/json");
+#ifdef _WIN32
+inline std::wstring Utf8ToWide(const std::string& utf8) {
+    if (utf8.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                                           nullptr, 0);
+    if (needed <= 0) {
+        return {};
+    }
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(),
+                        needed);
+    return wide;
 }
+#endif
 
 inline json ComputeFrametimeStats(const std::vector<u64>& timestamps_us,
                                   std::vector<double>* out_deltas = nullptr) {

@@ -12,9 +12,7 @@
 #include <thread>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
-#include "common/common_types.h"
+#include "autotest_types.h"
 
 namespace InputCommon {
 class InputSubsystem;

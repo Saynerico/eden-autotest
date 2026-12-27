@@ -10,9 +10,7 @@
 #include <string>
 #include <type_traits>
 
-#include <nlohmann/json.hpp>
-
-#include "common/common_types.h"
+#include "autotest_types.h"
 
 namespace Autotest {
 

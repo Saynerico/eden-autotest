@@ -54,6 +54,12 @@ class AutotestClient:
     def send_input(self, payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
         return self._json(self._http.post("/input", json=payload, timeout=timeout))
 
+    def send_input_chunk(self, payload: dict[str, Any], timeout: float = 5.0) -> dict[str, Any]:
+        return self._json(self._http.post("/input/chunk", json=payload, timeout=timeout))
+
+    def release_input(self, player: int = 0) -> dict[str, Any]:
+        return self._json(self._http.post("/input/release", json={"player": player}))
+
     def pause(self) -> dict[str, Any]:
         return self._json(self._http.post("/pause"))
 
@@ -80,6 +86,20 @@ class AutotestClient:
 
     def record_status(self) -> dict[str, Any]:
         return self._json(self._http.get("/record/status"))
+
+    def shm_start(
+        self, width: int = 640, height: int = 360, name: str = ""
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"width": width, "height": height}
+        if name:
+            payload["name"] = name
+        return self._json(self._http.post("/shm/start", json=payload))
+
+    def shm_stop(self) -> dict[str, Any]:
+        return self._json(self._http.post("/shm/stop"))
+
+    def shm_status(self) -> dict[str, Any]:
+        return self._json(self._http.get("/shm/status"))
 
     def shutdown(self) -> dict[str, Any]:
         return self._json(self._http.post("/shutdown", timeout=5.0))

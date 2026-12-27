@@ -4,6 +4,7 @@
 #include "autotest_input.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <optional>
 #include <thread>
@@ -22,6 +23,25 @@ namespace {
 using json = nlohmann::json;
 using VirtualButton = InputCommon::VirtualGamepad::VirtualButton;
 using VirtualStick = InputCommon::VirtualGamepad::VirtualStick;
+
+constexpr std::array<VirtualButton, 20> kAllButtons = {
+    VirtualButton::ButtonA,       VirtualButton::ButtonB,     VirtualButton::ButtonX,
+    VirtualButton::ButtonY,       VirtualButton::StickL,      VirtualButton::StickR,
+    VirtualButton::TriggerL,      VirtualButton::TriggerR,    VirtualButton::TriggerZL,
+    VirtualButton::TriggerZR,     VirtualButton::ButtonPlus,  VirtualButton::ButtonMinus,
+    VirtualButton::ButtonLeft,    VirtualButton::ButtonUp,    VirtualButton::ButtonRight,
+    VirtualButton::ButtonDown,    VirtualButton::ButtonSL,    VirtualButton::ButtonSR,
+    VirtualButton::ButtonHome,    VirtualButton::ButtonCapture,
+};
+
+u32 ButtonBit(VirtualButton btn) {
+    for (std::size_t i = 0; i < kAllButtons.size(); ++i) {
+        if (kAllButtons[i] == btn) {
+            return 1u << i;
+        }
+    }
+    return 0;
+}
 
 std::optional<VirtualButton> ParseButtonName(std::string name) {
     std::transform(name.begin(), name.end(), name.begin(),
@@ -204,6 +224,229 @@ bool ApplyInputRequest(InputCommon::InputSubsystem& input_subsystem, const nlohm
         return true;
     }
     return ApplySingleAction(input_subsystem, body, error_out);
+}
+
+InputChunkPlayer::InputChunkPlayer(InputCommon::InputSubsystem& input_subsystem_)
+    : input_subsystem{input_subsystem_}, worker{[this] { WorkerLoop(); }} {}
+
+InputChunkPlayer::~InputChunkPlayer() {
+    Stop();
+}
+
+bool InputChunkPlayer::SubmitChunk(const nlohmann::json& body, nlohmann::json& response_out,
+                                   std::string& error_out) {
+    if (!body.contains("slices") || !body["slices"].is_array() || body["slices"].empty()) {
+        error_out = "Missing non-empty 'slices' array";
+        return false;
+    }
+    if (body["slices"].size() > 120) {
+        error_out = "Maximum 120 slices per chunk";
+        return false;
+    }
+
+    Chunk chunk;
+    chunk.player = body.value("player", static_cast<std::size_t>(0));
+    if (chunk.player >= 8) {
+        error_out = "player must be in 0..7";
+        return false;
+    }
+    const int default_slice_ms = std::clamp(body.value("slice_ms", 33), 5, 1000);
+    chunk.release_at_end = body.value("release_at_end", false);
+    chunk.idle_release_ms = std::clamp(body.value("idle_release_ms", 1200), 0, 10000);
+    chunk.slices.reserve(body["slices"].size());
+
+    int total_ms = 0;
+    for (const auto& item : body["slices"]) {
+        if (!item.is_object()) {
+            error_out = "Each slice must be a JSON object";
+            return false;
+        }
+        Slice s;
+        s.duration_ms = std::clamp(item.value("ms", default_slice_ms), 5, 2000);
+        if (item.contains("buttons") && item["buttons"].is_array()) {
+            for (const auto& b : item["buttons"]) {
+                if (!b.is_string()) {
+                    continue;
+                }
+                const auto parsed = ParseButtonName(b.get<std::string>());
+                if (!parsed.has_value()) {
+                    error_out = fmt::format("Unknown button '{}'", b.get<std::string>());
+                    return false;
+                }
+                s.button_bits |= ButtonBit(*parsed);
+            }
+        }
+        if (item.contains("left_stick") && item["left_stick"].is_array() &&
+            item["left_stick"].size() == 2) {
+            s.lx = std::clamp(item["left_stick"][0].get<float>(), -1.0f, 1.0f);
+            s.ly = std::clamp(item["left_stick"][1].get<float>(), -1.0f, 1.0f);
+        }
+        if (item.contains("right_stick") && item["right_stick"].is_array() &&
+            item["right_stick"].size() == 2) {
+            s.rx = std::clamp(item["right_stick"][0].get<float>(), -1.0f, 1.0f);
+            s.ry = std::clamp(item["right_stick"][1].get<float>(), -1.0f, 1.0f);
+        }
+        total_ms += s.duration_ms;
+        chunk.slices.push_back(s);
+    }
+
+    u64 gen = 0;
+    const std::size_t count = chunk.slices.size();
+    {
+        std::scoped_lock lk{mutex};
+        if (!running) {
+            error_out = "InputChunkPlayer is stopped";
+            return false;
+        }
+        pending_chunk = std::move(chunk);
+        has_pending = true;
+        gen = ++generation;
+    }
+    cv.notify_one();
+
+    response_out = json{
+        {"ok", true},
+        {"generation", gen},
+        {"slices", count},
+        {"duration_ms", total_ms},
+    };
+    return true;
+}
+
+void InputChunkPlayer::Cancel() {
+    {
+        std::scoped_lock lk{mutex};
+        has_pending = false;
+        ++generation;
+    }
+    cv.notify_one();
+}
+
+void InputChunkPlayer::ReleaseAll(std::size_t player) {
+    {
+        std::scoped_lock lk{mutex};
+        has_pending = false;
+        ++generation;
+        ReleasePad(player);
+    }
+    cv.notify_one();
+}
+
+void InputChunkPlayer::Stop() {
+    {
+        std::scoped_lock lk{mutex};
+        if (!running) {
+            return;
+        }
+        running = false;
+        has_pending = false;
+        ++generation;
+        if (has_held_state) {
+            ReleasePad(active_player);
+        }
+    }
+    cv.notify_one();
+    if (worker.joinable()) {
+        worker.join();
+    }
+}
+
+void InputChunkPlayer::ApplySliceToPad(std::size_t player, const Slice& slice) {
+    auto* pad = input_subsystem.GetVirtualGamepad();
+    if (!pad) {
+        return;
+    }
+    if (has_held_state && active_player != player) {
+        ReleasePad(active_player);
+    }
+
+    const u32 prev_bits = has_held_state ? held_button_bits : 0u;
+    const u32 diff = prev_bits ^ slice.button_bits;
+    if (diff != 0 || !has_held_state) {
+        for (std::size_t i = 0; i < kAllButtons.size(); ++i) {
+            const u32 mask = 1u << i;
+            if (!has_held_state || (diff & mask) != 0) {
+                pad->SetButtonState(player, kAllButtons[i], (slice.button_bits & mask) != 0);
+            }
+        }
+    }
+    pad->SetStickPosition(player, VirtualStick::Left, slice.lx, slice.ly);
+    pad->SetStickPosition(player, VirtualStick::Right, slice.rx, slice.ry);
+
+    active_player = player;
+    held_button_bits = slice.button_bits;
+    has_held_state = true;
+}
+
+void InputChunkPlayer::ReleasePad(std::size_t player) {
+    auto* pad = input_subsystem.GetVirtualGamepad();
+    if (pad) {
+        for (const auto btn : kAllButtons) {
+            pad->SetButtonState(player, btn, false);
+        }
+        pad->SetStickPosition(player, VirtualStick::Left, 0.0f, 0.0f);
+        pad->SetStickPosition(player, VirtualStick::Right, 0.0f, 0.0f);
+    }
+    held_button_bits = 0;
+    has_held_state = false;
+}
+
+void InputChunkPlayer::WorkerLoop() {
+    std::unique_lock lk{mutex};
+    int pending_idle_ms = 0;
+    std::size_t pending_idle_player = 0;
+
+    while (running) {
+        if (!has_pending) {
+            if (has_held_state && pending_idle_ms > 0) {
+                const bool woke_for_work =
+                    cv.wait_for(lk, std::chrono::milliseconds(pending_idle_ms),
+                                [&] { return !running || has_pending; });
+                if (!running) {
+                    break;
+                }
+                if (!woke_for_work && !has_pending && has_held_state) {
+                    ReleasePad(pending_idle_player);
+                    pending_idle_ms = 0;
+                }
+                continue;
+            }
+            cv.wait(lk, [&] { return !running || has_pending; });
+            if (!running) {
+                break;
+            }
+        }
+
+        Chunk chunk = std::move(pending_chunk);
+        has_pending = false;
+        const u64 my_gen = generation;
+
+        bool preempted = false;
+        for (const auto& slice : chunk.slices) {
+            ApplySliceToPad(chunk.player, slice);
+            const bool interrupted =
+                cv.wait_for(lk, std::chrono::milliseconds(slice.duration_ms),
+                            [&] { return !running || generation != my_gen; });
+            if (!running) {
+                ReleasePad(chunk.player);
+                return;
+            }
+            if (interrupted) {
+                preempted = true;
+                break;
+            }
+        }
+
+        if (!preempted) {
+            if (chunk.release_at_end) {
+                ReleasePad(chunk.player);
+                pending_idle_ms = 0;
+            } else {
+                pending_idle_ms = chunk.idle_release_ms;
+                pending_idle_player = chunk.player;
+            }
+        }
+    }
 }
 
 } // namespace Autotest

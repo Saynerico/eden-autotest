@@ -11,6 +11,7 @@
 
 #include "autotest_input.h"
 #include "autotest_recorder.h"
+#include "autotest_shm.h"
 #include "autotest_types.h"
 #include "common/httplib.h"
 #include "common/logging.h"
@@ -73,14 +74,53 @@ struct AutotestServer::Impl {
     u64 cached_frame_index{0};
     u64 cached_timestamp_us{0};
 
-    // Native Vulkan -> ffmpeg video recorder
-    std::mutex record_mutex;
+    // Native Vulkan -> ffmpeg video recorder & shared-memory frame exporter (share one GPU stream)
+    std::mutex stream_mutex;
     VideoRecorder recorder;
+    u32 active_rec_width{0};
+    u32 active_rec_height{0};
+    SharedFrameBuffer shm;
+    InputChunkPlayer chunk_player;
+
+    void UpdateStreamCaptureLocked() {
+        auto& rsettings = system.Renderer().Settings();
+        const bool rec_on = recorder.IsActive();
+        const bool shm_on = shm.IsActive();
+        if (!rec_on && !shm_on) {
+            rsettings.stream_active.store(false, std::memory_order_release);
+            std::scoped_lock cblk{rsettings.autotest_callback_mutex};
+            rsettings.stream_frame_callback = nullptr;
+            return;
+        }
+
+        const u32 target_w = rec_on ? active_rec_width : shm.Width();
+        const u32 target_h = rec_on ? active_rec_height : shm.Height();
+        if (rsettings.stream_active.load(std::memory_order_relaxed) &&
+            (rsettings.stream_width != target_w || rsettings.stream_height != target_h)) {
+            rsettings.stream_active.store(false, std::memory_order_release);
+        }
+
+        rsettings.stream_width = target_w;
+        rsettings.stream_height = target_h;
+        {
+            std::scoped_lock cblk{rsettings.autotest_callback_mutex};
+            rsettings.stream_frame_callback = [this](const u8* bgra, u32 w, u32 h, u64 fidx,
+                                                     u64 ts_us) {
+                if (recorder.IsActive()) {
+                    recorder.PushFrame(bgra, w, h, fidx, ts_us);
+                }
+                if (shm.IsActive()) {
+                    shm.PushFrame(bgra, w, h, fidx, ts_us);
+                }
+            };
+        }
+        rsettings.stream_active.store(true, std::memory_order_release);
+    }
 
     Impl(Core::System& system_, InputCommon::InputSubsystem& input_subsystem_,
          EmuWindow_SDL2& emu_window_, u16 port_, std::string host_)
         : system{system_}, input_subsystem{input_subsystem_}, emu_window{emu_window_},
-          host{std::move(host_)}, port{port_} {}
+          host{std::move(host_)}, port{port_}, chunk_player{input_subsystem_} {}
 
     void OnFrame(u64 frame_idx, u64 timestamp_us) {
         {
@@ -189,7 +229,7 @@ struct AutotestServer::Impl {
                 }
             }
         }
-        return json{
+        json j{
             {"ok", true},
             {"version", "eden-autotest-0.2.1"},
             {"title_id", fmt::format("{:016X}", tid)},
@@ -197,8 +237,13 @@ struct AutotestServer::Impl {
             {"visible", emu_window.IsShown()},
             {"frame_count", frame_count.load(std::memory_order_acquire)},
             {"current_fps", recent_fps},
-            {"recording", system.Renderer().Settings().stream_active.load()},
+            {"recording", recorder.IsActive()},
+            {"shm_active", shm.IsActive()},
         };
+        if (shm.IsActive()) {
+            j["shm_name"] = shm.Name();
+        }
+        return j;
     }
 
     json BuildStatusJson(std::size_t max_frames) {
@@ -299,12 +344,47 @@ struct AutotestServer::Impl {
                          400);
                 return;
             }
+            chunk_player.Cancel();
             std::string err;
             if (!ApplyInputRequest(input_subsystem, body, err)) {
                 SendJson(res, json{{"ok", false}, {"error", err}}, 400);
                 return;
             }
             SendJson(res, json{{"ok", true}, {"frame_count", frame_count.load()}});
+        });
+
+        server.Post("/input/chunk", [this](const httplib::Request& req, httplib::Response& res) {
+            json body;
+            try {
+                body = json::parse(req.body);
+            } catch (const std::exception& e) {
+                SendJson(res,
+                         json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                         400);
+                return;
+            }
+            json out;
+            std::string err;
+            if (!chunk_player.SubmitChunk(body, out, err)) {
+                SendJson(res, json{{"ok", false}, {"error", err}}, 400);
+                return;
+            }
+            out["frame_count"] = frame_count.load(std::memory_order_acquire);
+            SendJson(res, out);
+        });
+
+        server.Post("/input/release", [this](const httplib::Request& req, httplib::Response& res) {
+            std::size_t player = 0;
+            if (!req.body.empty()) {
+                try {
+                    const auto body = json::parse(req.body);
+                    player = std::min<std::size_t>(
+                        body.value("player", static_cast<std::size_t>(0)), 7);
+                } catch (...) {
+                }
+            }
+            chunk_player.ReleaseAll(player);
+            SendJson(res, json{{"ok", true}, {"released", true}, {"player", player}});
         });
 
         server.Post("/pause", [this](const httplib::Request&, httplib::Response& res) {
@@ -388,42 +468,86 @@ struct AutotestServer::Impl {
             cfg.duration_s = std::max<double>(0.0, body.value("duration_s", 0.0));
             cfg.write_meta = body.value("write_meta", true);
 
-            std::scoped_lock lk{record_mutex};
+            std::scoped_lock lk{stream_mutex};
             std::string err;
             if (!recorder.Start(cfg, err)) {
                 SendJson(res, json{{"ok", false}, {"error", err}}, 409);
                 return;
             }
-
-            auto& rsettings = system.Renderer().Settings();
-            rsettings.stream_width = cfg.width;
-            rsettings.stream_height = cfg.height;
-            {
-                std::scoped_lock cblk{rsettings.autotest_callback_mutex};
-                rsettings.stream_frame_callback = [this](const u8* bgra, u32 w, u32 h, u64 fidx,
-                                                         u64 ts_us) {
-                    recorder.PushFrame(bgra, w, h, fidx, ts_us);
-                };
-            }
-            rsettings.stream_active.store(true, std::memory_order_release);
+            active_rec_width = cfg.width;
+            active_rec_height = cfg.height;
+            UpdateStreamCaptureLocked();
 
             SendJson(res, recorder.Status());
         });
 
         server.Post("/record/stop", [this](const httplib::Request&, httplib::Response& res) {
-            std::scoped_lock lk{record_mutex};
-            auto& rsettings = system.Renderer().Settings();
-            rsettings.stream_active.store(false, std::memory_order_release);
-            {
-                std::scoped_lock cblk{rsettings.autotest_callback_mutex};
-                rsettings.stream_frame_callback = nullptr;
-            }
-            SendJson(res, recorder.Stop());
+            std::scoped_lock lk{stream_mutex};
+            const json summary = recorder.Stop();
+            active_rec_width = 0;
+            active_rec_height = 0;
+            UpdateStreamCaptureLocked();
+            SendJson(res, summary);
         });
 
         server.Get("/record/status", [this](const httplib::Request&, httplib::Response& res) {
-            std::scoped_lock lk{record_mutex};
+            std::scoped_lock lk{stream_mutex};
             SendJson(res, recorder.Status());
+        });
+
+        server.Post("/shm/start", [this](const httplib::Request& req, httplib::Response& res) {
+            json body = json::object();
+            if (!req.body.empty()) {
+                try {
+                    body = json::parse(req.body);
+                } catch (const std::exception& e) {
+                    SendJson(
+                        res,
+                        json{{"ok", false}, {"error", std::string("Invalid JSON: ") + e.what()}},
+                        400);
+                    return;
+                }
+            }
+
+            SharedFrameBuffer::Config cfg;
+            cfg.width = std::clamp<u32>(body.value("width", 640U), 64U, 3840U);
+            cfg.height = std::clamp<u32>(body.value("height", 360U), 64U, 2160U);
+            cfg.name = body.value("name", std::string{});
+            if (cfg.name.empty()) {
+#ifdef _WIN32
+                cfg.name = fmt::format("Local\\eden-autotest-frame-{}", port);
+#else
+                cfg.name = fmt::format("/eden-autotest-frame-{}", port);
+#endif
+            }
+
+            std::scoped_lock lk{stream_mutex};
+            std::string err;
+            if (!shm.Start(cfg, err)) {
+                SendJson(res, json{{"ok", false}, {"error", err}}, 409);
+                return;
+            }
+            if (system.IsPaused()) {
+                std::scoped_lock slk{screenshot_mutex};
+                if (!cached_bgra.empty() && cached_width > 0 && cached_height > 0) {
+                    shm.PushFrame(cached_bgra.data(), cached_width, cached_height,
+                                  cached_frame_index, cached_timestamp_us);
+                }
+            }
+            UpdateStreamCaptureLocked();
+            SendJson(res, shm.Status());
+        });
+
+        server.Post("/shm/stop", [this](const httplib::Request&, httplib::Response& res) {
+            std::scoped_lock lk{stream_mutex};
+            const json summary = shm.Stop();
+            UpdateStreamCaptureLocked();
+            SendJson(res, summary);
+        });
+
+        server.Get("/shm/status", [this](const httplib::Request&, httplib::Response& res) {
+            std::scoped_lock lk{stream_mutex};
+            SendJson(res, shm.Status());
         });
 
         server.Post("/window", [this](const httplib::Request& req, httplib::Response& res) {
@@ -493,10 +617,14 @@ void AutotestServer::Stop() {
         rsettings.on_frame_callback = nullptr;
         rsettings.stream_frame_callback = nullptr;
     }
+    impl->chunk_player.Stop();
     {
-        std::scoped_lock rlk{impl->record_mutex};
+        std::scoped_lock rlk{impl->stream_mutex};
         if (impl->recorder.IsActive()) {
             impl->recorder.Stop();
+        }
+        if (impl->shm.IsActive()) {
+            impl->shm.Stop();
         }
     }
     impl->server.stop();

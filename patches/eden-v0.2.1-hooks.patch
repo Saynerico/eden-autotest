@@ -150,10 +150,10 @@ index 4fb88b2..b51b3d2 100644
  
  } // namespace Vulkan
 diff --git a/src/yuzu_cmd/CMakeLists.txt b/src/yuzu_cmd/CMakeLists.txt
-index 35df53f..e78f885 100644
+index 35df53f..e7c2b25 100644
 --- a/src/yuzu_cmd/CMakeLists.txt
 +++ b/src/yuzu_cmd/CMakeLists.txt
-@@ -25,6 +25,13 @@ else()
+@@ -25,6 +25,15 @@ else()
  endif()
  
  add_executable(yuzu-cmd
@@ -163,6 +163,8 @@ index 35df53f..e78f885 100644
 +    autotest/autotest_recorder.h
 +    autotest/autotest_server.cpp
 +    autotest/autotest_server.h
++    autotest/autotest_shm.cpp
++    autotest/autotest_shm.h
 +    autotest/autotest_types.h
      emu_window/emu_window_sdl2.cpp
      emu_window/emu_window_sdl2.h

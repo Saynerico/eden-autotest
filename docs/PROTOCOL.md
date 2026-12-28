@@ -7,7 +7,7 @@ Low-level architecture, HTTP RPC endpoints, and `EDNSHM01` shared-memory ABI for
 - `bridge/` — Self-contained C++ localhost RPC bridge (`autotest_types.h`, `autotest_input.*`, `autotest_recorder.*`, `autotest_shm.*`, `autotest_server.*`) with vendored single-header `httplib.h`, `json.hpp`, and `stb_image_write.h` (`bridge/vendor/`) and `InputCommon::VirtualGamepad`. Compiles cleanly against both stable Eden (SDL2) and nightly Eden (SDL3, when `EDEN_AUTOTEST_SDL3` is defined).
 - `patches/` — Minimal tracked hooks against Eden:
   - `eden-v0.2.1-hooks.patch` *(default — stable release, SDL2)*
-  - `eden-8aeb5cdd3d-hooks.patch` *(experimental `-Nightly` opt-in, SDL3)*
+  - `eden-db6678994b-hooks.patch` *(experimental `-Nightly` opt-in, SDL3)*
 - `mcp/` — Python MCP stdio server (`client.py`, `staging.py`, `session.py`, `video.py`, `server.py`) with isolated config/mod staging, MD5-verified NAND save snapshots, `eden_extract_frames` image fallback, and `eden_autopilot`.
 - `player/` — Standalone local VLM loop (`vlm_player.py`) and zero-dependency shared-memory reader/benchmark (`shm_reader.py`).
 

@@ -391,7 +391,7 @@ index fce82b0..ccf4686 100644
  
      std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
-index 7c7a250..e5de579 100644
+index de6de4c..62e3b00 100644
 --- a/src/yuzu_cmd/yuzu.cpp
 +++ b/src/yuzu_cmd/yuzu.cpp
 @@ -4,11 +4,15 @@
@@ -418,7 +418,7 @@ index 7c7a250..e5de579 100644
  #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
  #ifdef HAS_OPENGL
  #include "yuzu_cmd/emu_window/emu_window_sdl3_gl.h"
-@@ -155,6 +160,7 @@ struct SdlState {
+@@ -157,6 +162,7 @@ struct SdlState {
      Core::System system{};
      InputCommon::InputSubsystem input_subsystem{};
      std::unique_ptr<EmuWindow_SDL3> emu_window;
@@ -426,7 +426,7 @@ index 7c7a250..e5de579 100644
  };
  
  extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
-@@ -181,9 +187,47 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -183,9 +189,47 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
          return SDL_APP_FAILURE;
      }
  #else
@@ -475,7 +475,7 @@ index 7c7a250..e5de579 100644
  #ifdef _WIN32
      LocalFree(argv_w);
  #endif
-@@ -191,6 +235,15 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -193,6 +237,15 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
  
      Core::ApplyLaunchParams(lp);
  
@@ -491,7 +491,7 @@ index 7c7a250..e5de579 100644
      if (lp.print_help || lp.print_version) {
          return SDL_APP_SUCCESS;
      }
-@@ -202,6 +255,11 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -204,6 +257,11 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
  
      state->system.Initialize();
  
@@ -503,7 +503,7 @@ index 7c7a250..e5de579 100644
      // Apply the command line arguments
      state->system.ApplySettings();
  
-@@ -214,7 +272,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -216,7 +274,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
          break;
  #endif
      case Settings::RendererBackend::Vulkan:
@@ -513,7 +513,7 @@ index 7c7a250..e5de579 100644
          break;
      case Settings::RendererBackend::Null:
          state->emu_window = std::make_unique<EmuWindow_SDL3_Null>(&state->input_subsystem, state->system, lp.fullscreen);
-@@ -288,6 +347,13 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -290,6 +349,13 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
              [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
      }
  
@@ -527,7 +527,7 @@ index 7c7a250..e5de579 100644
      // don't do anything, SDL3 already exists for us :D
      state->system.RegisterExitCallback([] {});
  
-@@ -321,6 +387,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -323,6 +389,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
  }
  extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
      SdlState *state = (SdlState *)appstate;
@@ -535,7 +535,7 @@ index 7c7a250..e5de579 100644
      return state->emu_window->IsOpen() ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
  }
  extern "C" SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
-@@ -336,6 +403,11 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
+@@ -338,6 +405,11 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
      state->system.DetachDebugger();
      if (state->system.IsPoweredOn()) {
          state->system.Pause();

@@ -3,7 +3,7 @@
 #
 # Modes:
 #   Default (stable): builds official Eden release v0.2.1 via VS 2022 + Ninja (recommended).
-#   -Nightly        : builds pinned Eden nightly (8aeb5cdd3d, SDL3/C++23) via portable llvm-mingw + Ninja.
+#   -Nightly        : builds pinned Eden nightly (db6678994b, SDL3/C++23) via portable llvm-mingw + Ninja.
 #                     Experimental — frequent upstream nightly changes may break newer commits.
 param(
     [switch]$Nightly,
@@ -24,7 +24,7 @@ $GlslangDir = Join-Path $ToolRoot "tools\glslang"
 $LlvmDir    = Join-Path $ToolRoot "tools\llvm"
 
 if ($Nightly) {
-    if (-not $EdenTag) { $EdenTag = "8aeb5cdd3d727b3040d5da1f230b005f35a3c577" }
+    if (-not $EdenTag) { $EdenTag = "db6678994b3e10eba37c7d7b39601c7224f966c1" }
     $SrcDir   = Join-Path $ToolRoot "eden-src-nightly"
     $BuildDir = Join-Path $ToolRoot "build-nightly"
 } else {

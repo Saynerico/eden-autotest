@@ -18,7 +18,7 @@ This creates `dist\eden-autotest.exe` (use `-InstallDir <path>` to install elsew
 
 ### Nightly Eden (Experimental Opt-In)
 
-> **Warning:** Nightly Eden builds change frequently, so `-Nightly` is pinned to a tested nightly commit (`8aeb5cdd3d`) and **may break or fail to compile on newer nightly commits** until the hooks are updated. Use the default stable build unless you specifically need nightly fixes.
+> **Warning:** Nightly Eden builds change frequently, so `-Nightly` is pinned to a tested nightly commit (`db6678994b`) and **may break or fail to compile on newer nightly commits** until the hooks are updated. Use the default stable build unless you specifically need nightly fixes.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Nightly
